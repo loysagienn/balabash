@@ -30,6 +30,8 @@ describe('publish dialog rules', () => {
     assert.match(slugError('a'.repeat(65)) ?? '', /64/);
     assert.equal(slugError('apps'), '“apps” is a reserved name — pick another URL.');
     assert.match(slugError('auth') ?? '', /reserved/);
+    assert.match(slugError('static') ?? '', /reserved/);
+    assert.match(slugError('privacy') ?? '', /reserved/);
   });
 
   it('knows a slug another app of the workspace holds', () => {

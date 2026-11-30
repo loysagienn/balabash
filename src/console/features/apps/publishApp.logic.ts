@@ -14,8 +14,9 @@ import { capSlug, slugWords } from '../../lib/text/slug.ts';
 export const APP_SLUG_MAX_LENGTH = 64;
 // The server's rule: 1–64 of [a-z0-9-], not starting or ending with a dash.
 export const APP_SLUG_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
-// The path branches of the apps domain a slug must never shadow.
-export const RESERVED_APP_SLUGS = ['apps', 'auth', 'platform'];
+// The paths of the apps domain a slug must never shadow: the branches of its
+// router and what the reverse proxy may answer itself.
+export const RESERVED_APP_SLUGS = ['apps', 'auth', 'platform', 'static', 'privacy'];
 
 // The slug the server would store for what the operator typed.
 export function normalizeSlug(value: string): string {

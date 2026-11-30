@@ -982,6 +982,8 @@ describe('workspace_apps', () => {
 
   test('publish refuses a reserved or malformed slug, a folder that is not an app, and what the state does not allow', async () => {
     await refuses(invoke('workspace_apps_publish', { path: 'apps-area/second', slug: 'apps' }), 'invalid_input', /reserved/);
+    await refuses(invoke('workspace_apps_publish', { path: 'apps-area/second', slug: 'static' }), 'invalid_input', /reserved/);
+    await refuses(invoke('workspace_apps_publish', { path: 'apps-area/second', slug: 'privacy' }), 'invalid_input', /reserved/);
     await refuses(invoke('workspace_apps_publish', { path: 'apps-area/second', slug: 'Not_A_Slug' }), 'invalid_input', /slug/);
     await refuses(invoke('workspace_apps_publish', { path: 'apps-area/plain', slug: 'plain' }), 'not_found', /not an app/);
     await refuses(invoke('workspace_apps_publish', { path: 'apps-area/absent', slug: 'absent' }), 'not_found', /not an app/);
