@@ -28,7 +28,10 @@
     "build-console": "NODE_ENV=production node ./build/build-console.js",
     "build-console-dev": "NODE_ENV=development node ./build/build-console.js",
     "build-extension": "node ./build/build-extension.js",
-    "types": "tsc --noEmit && tsc --noEmit -p src/console/tsconfig.json && tsc --noEmit -p src/browser-extension/tsconfig.json",
+    "build-landing": "NODE_ENV=production node ./build/build-landing.js",
+    "build-landing-dev": "NODE_ENV=development node ./build/build-landing.js",
+    "deploy-landing": "node ./build/deploy-landing.js",
+    "types": "tsc --noEmit && tsc --noEmit -p src/console/tsconfig.json && tsc --noEmit -p src/browser-extension/tsconfig.json && tsc --noEmit -p src/landing/tsconfig.json",
     "postinstall": "node scripts/patch-sdk-bridge.mjs",
     "test": "node --test --no-warnings=ExperimentalWarning --test-global-setup=src/test-support/global-setup.ts \"src/**/*.test.ts\" \"agents/**/*.test.ts\" \"scripts/**/*.test.ts\""
   },

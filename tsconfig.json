@@ -19,6 +19,7 @@
   // src/console (the console SPA) is a browser sub-project with its own
   // tsconfig (DOM libs, jsx) — the core typecheck must not touch it; `npm run
   // types` checks it through src/console/tsconfig.json. src/browser-extension
-  // (the browser extension) is another one, with chrome types.
-  "exclude": ["node_modules", "src/console", "src/browser-extension"]
+  // (the browser extension) is another one, with chrome types, and
+  // src/landing (the landing page) a third, checked with the console's tree.
+  "exclude": ["node_modules", "src/console", "src/browser-extension", "src/landing"]
 }

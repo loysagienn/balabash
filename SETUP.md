@@ -105,7 +105,8 @@ the next boot reports into the log.
 - `npm run build` — the whole bundle (server, console, apps vendor; also
   regenerates the Prisma client); `npm run build-console` — the console
   alone, live with the next page load.
-- `npm run types` — tsc over the core and, separately, over the console.
+- `npm run types` — tsc over the core and, separately, over the console,
+  the browser extension and the landing page.
 - `npm test` — node's test runner over `src/**/*.test.ts` and
   `agents/**/*.test.ts`; the global setup starts an embedded PostgreSQL 16,
   deploys the migrations into a template and hands every test a copy; the
@@ -124,6 +125,30 @@ no `OPERATOR_WORKSPACE_ID`; several do). The console's `/login` page asks for
 a code: the operator's is printed to the server log, a Telegram user's comes
 from the bot's `/auth_code`. A Telegram group becomes a workspace with
 `/start` from an allowlisted login.
+
+## The landing page
+
+`src/landing` is the public page of the project's own bare domain — what
+Balabash is, drawn with the console's blocks and with pictures of the
+console itself over demo data — and the privacy policy beside it. It is a static site with
+bundles of its own; the app does not serve it and an installation without
+such a domain needs none of this.
+
+- `npm run build-landing` builds it into `dist/landing` (not part of
+  `npm run build`): `index.html`, `privacy.html`, the files of the domain's
+  root and `static/`. The build photographs the console screens of the page
+  in a headless Chromium — Playwright's, the one the browser agent uses
+  (`npx playwright install chromium`).
+- `npm run deploy-landing -- <folder>` (or `LANDING_DIR` in `.env`) copies
+  the build into the folder the reverse proxy serves. The folder belongs to
+  the user the installation runs as; a reader never sees a half-published
+  site, and a deploy changes nothing but the files of the build.
+- The reverse proxy answers three things from that folder: `/` (index.html),
+  `/privacy` (privacy.html) and `/static/` — the stylesheet, the script,
+  the fonts and the pictures under content-addressed names, cacheable
+  forever, and the icons under stable ones. When the bare domain is also `APPS_DOMAIN`, everything else on it
+  still goes to the app; `static` and `privacy` are reserved slugs, so no
+  published app ever sits behind these paths.
 
 ## Extension points of an installation
 

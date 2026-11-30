@@ -104,6 +104,23 @@ confidential from them.
   `build/console.js` bundles `src/console` into `dist/console/` (hashed
   assets + `manifest.json`); the core reads the manifest per request, so
   `npm run build-console` goes live with the next page load — no restart.
+  `build/landing.js` builds `src/landing` into `dist/landing/` on
+  `npm run build-landing` alone — the full build leaves it out — and
+  `build/deploy-landing.js` copies that build into the folder the reverse
+  proxy serves (`SETUP.md`, "The landing page").
+- `src/landing/` — the landing page of the project's bare domain: a browser
+  sub-project with its own tsconfig and its own bundles, apart from the
+  console's. `page/` is the page, rendered at build time into static HTML
+  with the console's blocks and tokens; the console screens on it are
+  pictures the build takes of the console itself: `console/` draws the
+  stage and the screens of `src/console` over a store filled with the demo
+  data of `demo/` and an Api that never answers, `frames/` is the page the
+  build opens in a headless Chromium to photograph each screen in every
+  color theme. `client/` is the page's script (the choice of the theme);
+  `privacy.html` is the privacy policy as it is served. A change of a
+  console screen shows on the page with its next build: look at the frames
+  (`npm run build-landing-dev`, `dist/landing/frames/frames.html`) when a
+  screen the page shows, or the form of the data it reads, changes.
 - `supervisor.js` — the restart-on-exit loop the production process runs
   under; dependency-free, changed by hand only.
 - `data/` — runtime state and installation extensions (gitignored):
