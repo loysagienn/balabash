@@ -2,6 +2,7 @@
   "name": "balabash",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "description": "Thread-based agent system over an append-only event log",
   "type": "module",
   "engines": {
