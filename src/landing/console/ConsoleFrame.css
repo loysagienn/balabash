@@ -1,0 +1,2 @@
+/* A console frame (ConsoleFrame.tsx): the window the console is drawn for — its size is set inline. */
+.cf{position:relative;overflow:hidden}

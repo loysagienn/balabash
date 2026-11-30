@@ -171,3 +171,7 @@ model backends; Playwright for the browser.
 
 A personal system, built for its own operator and developed live — by its own agents, among
 others. Expect sharp edges; read the log.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

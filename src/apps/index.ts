@@ -746,8 +746,9 @@ async function handleAppsRequest(ctx: Context): Promise<void> {
   }
 
   // Everything else is the public surface: /:slug and /:slug/*. The
-  // reserved slugs of the design (apps, auth, platform) are exactly the
-  // branches above — a published slug can never shadow them by construction.
+  // reserved slugs that are paths of this router (apps, auth, platform) are
+  // exactly the branches above — a published slug can never shadow them by
+  // construction.
   await servePublicPath(ctx, urlPath);
 }
 

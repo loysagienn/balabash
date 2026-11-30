@@ -77,7 +77,7 @@ const publish = capability({
     slug: z
       .string()
       .regex(/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/)
-      .describe('Globally unique; "apps", "auth" and "platform" are reserved.'),
+      .describe('Globally unique; "apps", "auth", "platform", "static" and "privacy" are reserved.'),
   }),
   output: z.strictObject({ publicUrl: z.string() }),
   async run(input, ctx) {

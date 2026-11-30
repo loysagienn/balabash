@@ -1,0 +1,19 @@
+{
+  // The landing page (src/landing): a browser sub-project of its own bundle,
+  // excluded from the core tsc (../../tsconfig.json). The page shows the
+  // console itself — the screens of src/console over a store filled with
+  // demo data — so it is checked together with the console's tree and takes
+  // from the core tree only what the console takes.
+  "extends": "../console/tsconfig.json",
+  "include": [
+    "./**/*",
+    "../console/**/*",
+    "../api/contract.ts",
+    "../core/contract.ts",
+    "../core/event-types.ts",
+    "../projections/**/*",
+    "../utils/**/*",
+    "../browser-link/protocol.ts"
+  ],
+  "exclude": ["../utils/**/*.test.ts", "../projections/**/*.test.ts", "../console/**/*.test.ts", "../console/**/*.test.tsx"]
+}

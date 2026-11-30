@@ -33,8 +33,12 @@ const SLUG_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 
 // The path branches of the apps domain router: a published slug must never
 // shadow them (design №8). The router matches these branches first anyway —
-// this list keeps the invariant visible at publish time too.
-const RESERVED_SLUGS = new Set(['apps', 'auth', 'platform']);
+// this list keeps the invariant visible at publish time too. `static` and
+// `privacy` are not branches of the router: they are the paths of the apps
+// domain an installation's reverse proxy may answer itself (the files of a
+// site at the domain's root, its privacy policy), where a published app
+// would never be reached.
+const RESERVED_SLUGS = new Set(['apps', 'auth', 'platform', 'static', 'privacy']);
 
 // Scan caps in the walkFiles spirit (indexer.ts): a runaway tree must not
 // hang the management API. An app folder itself is a leaf — no app-in-app.
