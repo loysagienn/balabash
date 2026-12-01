@@ -200,7 +200,7 @@ describe('codex limits words', () => {
     assert.deepEqual(codexRows(codex({ windows: [] }), NOW), []);
   });
 
-  it('the refusal notes: the backend’s reason in words, the spend control, nothing while requests go through; one per bucket that refuses, named when there are several', () => {
+  it('the refusal notes: the backend’s reason in words, nothing while requests go through — a reached spend control alone is no refusal; one per bucket that refuses, named when there are several', () => {
     const one = (reached: string | null, spendControlReached: boolean | null) => codexReachedWords({ buckets: [{ bucket: null, reached, spendControlReached, spendLimit: null }] });
 
     assert.deepEqual(one(null, false), []);
@@ -208,7 +208,7 @@ describe('codex limits words', () => {
     assert.deepEqual(one('rate_limit_reached', false), ['Codex is refusing requests: the rate limit is reached.']);
     assert.deepEqual(one('workspace_owner_credits_depleted', true), ['Codex is refusing requests: the workspace owner’s credits are depleted.']);
     assert.deepEqual(one('something_new', null), ['Codex is refusing requests: something new.']);
-    assert.deepEqual(one(null, true), ['Codex is refusing requests: the spend control is reached.']);
+    assert.deepEqual(one(null, true), []);
     assert.deepEqual(
       codexReachedWords({
         buckets: [
@@ -217,7 +217,7 @@ describe('codex limits words', () => {
           { bucket: 'Third', reached: null, spendControlReached: true, spendLimit: null },
         ],
       }),
-      ['Codex is refusing requests against Other models: the workspace member’s usage limit is reached.', 'Codex is refusing requests against Third: the spend control is reached.'],
+      ['Codex is refusing requests against Other models: the workspace member’s usage limit is reached.'],
     );
   });
 

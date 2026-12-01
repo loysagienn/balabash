@@ -289,7 +289,11 @@ const REACHED_WORDS: Record<string, string> = {
 // The notes when the backend is refusing requests: one per bucket that
 // is, in its terms — "Codex is refusing requests: the rate limit is
 // reached.", and on a plan that meters several limits, "Codex is refusing
-// requests against Other models: …"; none while they go through.
+// requests against Other models: …"; none while they go through. The
+// refusal is the backend's own word (`reached`) and nothing else: a spend
+// control that is reached is no refusal — a member whose spend limit is
+// zero has it reached at all times while the plan's included usage goes
+// through — and the footer states that limit.
 export function codexReachedWords(limits: Pick<CodexLimitsView, 'buckets'>): string[] {
   const notes: string[] = [];
 
@@ -298,8 +302,6 @@ export function codexReachedWords(limits: Pick<CodexLimitsView, 'buckets'>): str
 
     if (bucket.reached !== null) {
       notes.push(`Codex is refusing requests${against}: ${REACHED_WORDS[bucket.reached] ?? bucket.reached.replace(/_/g, ' ')}.`);
-    } else if (bucket.spendControlReached === true) {
-      notes.push(`Codex is refusing requests${against}: the spend control is reached.`);
     }
   }
 
