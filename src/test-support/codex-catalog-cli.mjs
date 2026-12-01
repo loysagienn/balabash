@@ -39,7 +39,7 @@ if (config('features.image_generation')) {
   const { value: file } = await success('export_file', { path: 'poster.png' });
   assert.equal(file.name, 'poster.png');
   assert.deepEqual(await success('send_message', { files: [file.id] }), { value: null });
-  await success('end_thread', { title: 'Generated poster', description: 'A poster', summary: 'Delivered', files: [file.id] });
+  await success('end_thread', { title: 'Generated poster', description: 'A poster', summary: 'Delivered', friction: 'none', files: [file.id] });
   text = 'Goodbye';
 } else if (resumed) {
   assert.match(input, /Reply from child thread/);
@@ -47,7 +47,7 @@ if (config('features.image_generation')) {
   assert.match(instructions, /node gmail —/);
   const account = await success('describe', { name: 'gmail' });
   assert.equal(account.value.accounts[0].account, 'work');
-  assert.deepEqual(await success('end_thread', { title: 'Catalog exercised', description: 'Two turns', summary: 'Finished' }), { value: null });
+  assert.deepEqual(await success('end_thread', { title: 'Catalog exercised', description: 'Two turns', summary: 'Finished', friction: 'none' }), { value: null });
   text = 'Finished';
 } else {
   assert.doesNotMatch(instructions, /node gmail —/);

@@ -1,6 +1,8 @@
 // The coordinator's transcript: its own one-hop commands (finish, pause,
 // decide — like cancel) render with the child they address, so the model
-// sees which thread it already asked and waits instead of asking again.
+// sees which thread it already asked and waits instead of asking again. A
+// child's completion carries its summary alone: the note the child left for
+// the developers (`friction`) stays in the log.
 //
 // Run: npm test  (node:test, native type stripping — no build needed).
 
@@ -40,4 +42,27 @@ test('a restart request from the former schema reads like a current request', ()
   const payload = { reason: 'Rebuilt the app.', requestedBy: 'engineer' };
 
   assert.deepEqual(buildTranscript([{ ...request, payload: { ...payload, force: true } }]), buildTranscript([{ ...request, payload }]));
+});
+
+test("a child's completion reaches the coordinator with its summary, without its note to the developers", () => {
+  const { text } = buildTranscript([
+    {
+      seq: 1,
+      type: 'thread.completed',
+      actor: 'agent',
+      agentName: 'engineer',
+      threadId: 'child-1',
+      targetThreadId: 'main',
+      payload: { summary: { text: 'It is built.' }, title: 'Thing built', description: 'Built the thing.', friction: 'The build tool is not on the host.' },
+      createdAt: at,
+    },
+  ]);
+  const completed = text
+    .split('\n')
+    .filter(line => line.startsWith('{'))
+    .map(line => JSON.parse(line) as Record<string, unknown>)
+    .find(line => line.type === 'thread.completed')!;
+
+  assert.deepEqual(completed.summary, { text: 'It is built.' });
+  assert.ok(!text.includes('friction') && !text.includes('The build tool'));
 });

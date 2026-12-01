@@ -99,6 +99,7 @@ export async function spawnAgentRun(thread: Thread, startedEvent: Event, resume?
           summary: summary as unknown as JsonObject,
           ...(meta?.title ? { title: meta.title } : {}),
           ...(meta?.description ? { description: meta.description } : {}),
+          ...(meta?.friction !== undefined ? { friction: meta.friction } : {}),
           ...(meta?.project ? { projectId: meta.project.id, projectSlug: meta.project.slug } : {}),
         },
       });

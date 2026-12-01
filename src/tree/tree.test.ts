@@ -102,11 +102,14 @@ before(async () => {
 after(() => stand.stop());
 
 describe('the tree', () => {
-  test('builds by the rules of the scheme, without warnings', async () => {
+  test('builds by the rules of the scheme, with the one text that is long on purpose', async () => {
     const { buildCatalog } = await import('../catalog/index.ts');
     const { catalog, warnings } = buildCatalog(tree.root);
 
-    assert.deepEqual(warnings, []);
+    // The comment of `friction` says what a thread writes there, in that one
+    // place: it is the only text of the tree over its budget.
+    assert.equal(warnings.length, 1, warnings.join('\n'));
+    assert.match(warnings[0]!, /^end_thread input\.friction: the field comment is \d+ characters \(budget 140\)$/);
     assert.deepEqual(
       [...catalog.vertices.keys()],
       [

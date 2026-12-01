@@ -19,6 +19,11 @@ export type ThreadReport = {
   // What was worked on and how it ended, without the whole report.
   description: string;
   summary: ThreadSummary;
+  // What in Balabash itself got in the thread's way, in its own words: a
+  // note to the developers, kept in the terminal event apart from the
+  // summary — it reaches neither the operator nor the user. null — the
+  // thread said nothing did.
+  friction: string | null;
   // The project the work concerned, when the thread names one at its end;
   // absent — the one set at start stays.
   project?: { id: string; slug: string };

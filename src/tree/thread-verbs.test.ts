@@ -572,7 +572,14 @@ describe('end_thread', () => {
     assert.equal(
       await invoke(
         'end_thread',
-        { title: ' Thing built ', description: 'Built the thing.', summary: 'It is built; see the file.', files: [result], project: 'endings' },
+        {
+          title: ' Thing built ',
+          description: 'Built the thing.',
+          summary: 'It is built; see the file.',
+          friction: ' The build tool is not on the host. ',
+          files: [result],
+          project: 'endings',
+        },
         grant,
       ),
       null,
@@ -589,26 +596,29 @@ describe('end_thread', () => {
         title: 'Thing built',
         description: 'Built the thing.',
         summary: { text: 'It is built; see the file.', fileIds: [result] },
+        friction: 'The build tool is not on the host.',
         project: 'endings',
       },
     );
 
     // Left again in the same turn: the later one stands, without what it
-    // does not name.
-    await invoke('end_thread', { title: 'Thing built', description: 'Built it.', summary: 'Done.' }, grant);
-    assert.deepEqual(reports.takeReport(threadId), { title: 'Thing built', description: 'Built it.', summary: { text: 'Done.' } });
+    // does not name. The word for "nothing got in the way" is no note.
+    await invoke('end_thread', { title: 'Thing built', description: 'Built it.', summary: 'Done.', friction: 'None.' }, grant);
+    assert.deepEqual(reports.takeReport(threadId), { title: 'Thing built', description: 'Built it.', summary: { text: 'Done.' }, friction: null });
     assert.equal(reports.reportLeft(threadId), null);
   });
 
   test('refuses the main thread, a file and a project that are not there, and blank words', async () => {
     const { threadId, grant } = await child('engineer');
-    const report = { title: 'T', description: 'D', summary: 'S' };
+    const report = { title: 'T', description: 'D', summary: 'S', friction: 'none' };
 
     await refuses(invoke('end_thread', report), 'conflict', /main thread of the workspace: it never ends/);
     await refuses(invoke('end_thread', { ...report, files: [randomUUID()] }, grant), 'not_found', /no stored file/);
     await refuses(invoke('end_thread', { ...report, project: 'no-such' }, grant), 'not_found', /no project with the slug "no-such"/);
     await refuses(invoke('end_thread', { ...report, summary: '  ' }, grant), 'invalid_input', /summary is blank/);
     await refuses(invoke('end_thread', { ...report, title: '' }, grant), 'invalid_input', /title/);
+    await refuses(invoke('end_thread', { ...report, friction: ' ' }, grant), 'invalid_input', /friction is blank/);
+    await refuses(invoke('end_thread', { title: 'T', description: 'D', summary: 'S' }, grant), 'invalid_input', /friction/);
     assert.equal(reports.reportLeft(threadId), null);
   });
 
@@ -693,7 +703,7 @@ describe('a program', () => {
       "await call('cancel_thread', { threadId: child.threadId, reason: 'Done.' });",
       "await call('schedule_create_task', { slug: 'digest-note', name: 'Later', kind: 'note', note: 'Read.' });",
       'let ending;',
-      "try { await call('end_thread', { title: 'T', description: 'D', summary: 'S' }); } catch (error) { ending = error.kind; }",
+      "try { await call('end_thread', { title: 'T', description: 'D', summary: 'S', friction: 'none' }); } catch (error) { ending = error.kind; }",
       "const remote = await call('spawn_agent', { agent: 'fake_agent', title: 'Remote', prompt: 'Work.' });",
       "const surfaced = await call('spawn_agent', { agent: 'fake_agent', title: 'Talk to user', prompt: 'Work.', headless: false });",
       'return { child: child.threadId, ending, modes: [remote.headless, surfaced.headless] };',

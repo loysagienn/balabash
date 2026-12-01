@@ -384,8 +384,13 @@ export type RunContext = {
   // (title: 2–5 words naming the work; description: ~300 chars) rides the
   // terminal payload and updates the thread row; `project` — the project the
   // work concerned, when the thread names one at its end — replaces the one
-  // set at start.
-  complete(summary: ThreadSummary, meta?: { title?: string; description?: string; project?: { id: string; slug: string } }): Promise<void>;
+  // set at start. `friction` — the thread's note to the developers about
+  // what in Balabash got in its way (null: nothing did) — rides the payload
+  // too and goes nowhere else: it is read from the log.
+  complete(
+    summary: ThreadSummary,
+    meta?: { title?: string; description?: string; friction?: string | null; project?: { id: string; slug: string } },
+  ): Promise<void>;
 
   // Deliver the final text to the thread's ordinary interlocutor.
   deliverTurnText(text: string): Promise<void>;

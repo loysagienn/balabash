@@ -71,7 +71,10 @@ export type EventPayloads = {
   'thread.notification': { text: string; level: NotificationLevel };
   // projectId, projectSlug — the project the thread names at its end: the
   // thread moves to it (absent — the one set at start stays).
-  'thread.completed': { summary: ThreadSummary; title?: string; description?: string; projectId?: string; projectSlug?: string };
+  // friction — the thread's note to the developers about what in Balabash
+  // got in its way; null — it said nothing did; absent — the completion of
+  // a remote thread, and the events recorded without the field.
+  'thread.completed': { summary: ThreadSummary; title?: string; description?: string; friction?: string | null; projectId?: string; projectSlug?: string };
   'thread.failed': { error: string };
   // The commands from above (the parent authors them, one hop down): the
   // coordinator's cancel, a surface's Stop/Cancel button (identity and

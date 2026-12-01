@@ -213,6 +213,7 @@ describe('createSessionRun ending', () => {
       title: 'Thing built',
       description: 'Built the thing.',
       summary: { text: 'It is built.', fileIds: ['file-1'] },
+      friction: 'The build tool is not on the host.',
       project: { id: 'project-1', slug: 'things' },
     });
     await endTurn('All done, goodbye.');
@@ -224,7 +225,12 @@ describe('createSessionRun ending', () => {
     assert.deepEqual(completed, [
       {
         summary: { text: 'It is built.', fileIds: ['file-1'] },
-        meta: { title: 'Thing built', description: 'Built the thing.', project: { id: 'project-1', slug: 'things' } },
+        meta: {
+          title: 'Thing built',
+          description: 'Built the thing.',
+          friction: 'The build tool is not on the host.',
+          project: { id: 'project-1', slug: 'things' },
+        },
       },
     ]);
     assert.equal(reportLeft('thread-ending-1'), null);
@@ -233,18 +239,18 @@ describe('createSessionRun ending', () => {
   test('a headless thread ends with its report alone, and a run cancelled first leaves no report behind', async () => {
     const headless = ending('thread-ending-2', true);
 
-    leaveReport('thread-ending-2', { title: 'Looked', description: 'Looked at the page.', summary: { text: 'Nothing there.' } });
+    leaveReport('thread-ending-2', { title: 'Looked', description: 'Looked at the page.', summary: { text: 'Nothing there.' }, friction: null });
     await headless.endTurn('Bye.');
     await headless.run.finished;
 
     // The parent gets the summary; the goodbye would only repeat it.
     assert.deepEqual(headless.told, []);
-    assert.deepEqual(headless.completed, [{ summary: { text: 'Nothing there.' }, meta: { title: 'Looked', description: 'Looked at the page.' } }]);
+    assert.deepEqual(headless.completed, [{ summary: { text: 'Nothing there.' }, meta: { title: 'Looked', description: 'Looked at the page.', friction: null } }]);
 
     const cancelled = ending('thread-ending-3', false);
 
     await tick();
-    leaveReport('thread-ending-3', { title: 'T', description: 'D', summary: { text: 'S' } });
+    leaveReport('thread-ending-3', { title: 'T', description: 'D', summary: { text: 'S' }, friction: null });
     cancelled.abort();
     await cancelled.run.finished;
 
@@ -256,7 +262,7 @@ describe('createSessionRun ending', () => {
     const { run, completed, told, says, endTurn } = ending('thread-ending-4', false);
 
     await says({ text: 'Wrapping up.', ongoing: true });
-    leaveReport('thread-ending-4', { title: 'T', description: 'D', summary: { text: 'S' } });
+    leaveReport('thread-ending-4', { title: 'T', description: 'D', summary: { text: 'S' }, friction: null });
     // The session gives the words after `end_thread` while the turn still
     // runs: they are delivered, the thread stays, the report stays in place.
     await says({ text: 'All done, goodbye.', ongoing: true });
@@ -268,14 +274,14 @@ describe('createSessionRun ending', () => {
     await run.finished;
 
     assert.deepEqual(told, ['Wrapping up.', 'All done, goodbye.']);
-    assert.deepEqual(completed, [{ summary: { text: 'S' }, meta: { title: 'T', description: 'D' } }]);
+    assert.deepEqual(completed, [{ summary: { text: 'S' }, meta: { title: 'T', description: 'D', friction: null } }]);
     assert.equal(reportLeft('thread-ending-4'), null);
   });
 
   test('a turn the user stopped leaves the thread open, and the report left in it is gone', async () => {
     const { run, completed, told, says, endTurn, abort } = ending('thread-ending-5', false);
 
-    leaveReport('thread-ending-5', { title: 'T', description: 'D', summary: { text: 'S' } });
+    leaveReport('thread-ending-5', { title: 'T', description: 'D', summary: { text: 'S' }, friction: null });
     await says({ text: '', interrupted: true });
 
     assert.deepEqual(completed, []);

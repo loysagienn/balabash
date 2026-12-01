@@ -202,15 +202,27 @@ const sendMessage = capability({
   },
 });
 
+// The word `end_thread` asks for when nothing got in the thread's way.
+const NOTHING_IN_THE_WAY = /^none[.!]?$/i;
+
 const endThread = capability({
   name: 'end_thread',
   summary: 'End this thread and leave its report',
   description:
-    'End this thread and leave its report. The summary reaches your operator and, when the thread talks to the user, the user. The thread closes when the current turn ends: start nothing new after the call.',
+    'End this thread and leave its report. The `summary` reaches your operator and, when the thread talks to the user, the user. `friction` reaches neither: it is your note to the developers of Balabash about the system itself, read later, when the system is improved. The thread closes when the current turn ends: start nothing new after the call.',
   input: z.strictObject({
     title: z.string().min(1).describe('2–5 words naming the work done, not the agent.'),
     description: z.string().min(1).describe('About 300 characters: what was worked on and how it ended.'),
     summary: z.string().min(1).describe('The report: outcome, decisions, produced files, what remains.'),
+    friction: z
+      .string()
+      .min(1)
+      .describe(
+        // Longer than a field comment is meant to be, on purpose: what to
+        // write here is said in this one place, read at the moment of the
+        // report (src/tree/tree.test.ts names the exception).
+        'What in Balabash got in your way or cost you extra steps. Worth writing: a call that failed for a reason other than your own slip; a description or instruction that misled you or lacked a fact you had to find by trial; a tool, command, access or piece of data you needed and did not have; a capability that does not exist and would have made the work simpler or shorter; a result you reached, but by a route that could have been shorter; instructions that contradict each other or reality. Not for here: the difficulty of the task itself, the user changing their mind, a slip of yours fixed on the spot, the results of the work. `none` when nothing got in your way.',
+      ),
     files: z.array(FileId).describe('Files that belong with the report.').optional(),
     project: z.string().describe('Slug of the project the work concerned. Default: the one set at start.').optional(),
   }),
@@ -225,6 +237,7 @@ const endThread = capability({
     const title = said('title', input.title);
     const description = said('description', input.description);
     const text = said('summary', input.summary);
+    const friction = said('friction', input.friction);
     const files = await storedFiles(caller, input.files);
     const project = await namedProject(caller, input.project);
 
@@ -234,6 +247,7 @@ const endThread = capability({
       title,
       description,
       summary: { text, ...(files.length ? { fileIds: files.map(file => file.id) } : {}) },
+      friction: NOTHING_IN_THE_WAY.test(friction) ? null : friction,
       ...(project ? { project } : {}),
     });
 

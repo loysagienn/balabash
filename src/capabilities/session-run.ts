@@ -306,6 +306,7 @@ export function createSessionRun(
           await ctx.complete(report.summary, {
             title: report.title,
             description: report.description,
+            friction: report.friction,
             ...(report.project ? { project: report.project } : {}),
           });
           stop();
