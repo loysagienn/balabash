@@ -72,7 +72,7 @@ export const agent = {
   modes: ['user'],
   defaultMode: 'user',
   workspaceDisk: true,
-  access: { nodes: ['projects', 'web', 'workspace'], addRoot: ['fetch_thread_file', 'get_file_url'] },
+  access: { nodes: ['projects', 'web', 'workspace'], addRoot: ['get_event', 'fetch_thread_file', 'get_file_url'] },
   notification: 'normal',
 
   session: {
