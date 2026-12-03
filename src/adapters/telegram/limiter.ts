@@ -18,9 +18,18 @@
 // more than `maxRetries` times, is given up: the 429 goes to the caller as
 // it did before, so nothing waits forever.
 //
+// Apart from the limits it covers the network: a call whose request got no answer
+// (grammY's HttpError — the connection failed or broke) is made again after
+// each pause of `networkRetryDelaysMs`, holding its place in the chat's
+// order, and only then goes to the caller as the error it was. A message
+// is late, not lost. A request Telegram did receive while its answer was
+// lost is sent twice: a duplicate is the lesser harm. The update polling
+// (`getUpdates`) is left alone — grammY repeats it itself.
+//
 // The state lives in memory. A restart forgets the window; the first burst
 // after it may meet a 429 and is then paced by `retry_after`.
 
+import { HttpError } from 'grammy';
 import type { Transformer } from 'grammy';
 
 export type TelegramLimiterOptions = {
@@ -30,6 +39,10 @@ export type TelegramLimiterOptions = {
   globalWindowMs?: number;
   maxRetryAfterSeconds?: number;
   maxRetries?: number;
+  // The pauses before the repeats of a call the network failed; their
+  // number is the number of repeats. Together they stay under a minute:
+  // the chat's next calls wait behind them.
+  networkRetryDelaysMs?: number[];
   // Added to `retry_after`: Telegram rounds the wait down to whole seconds.
   retryMarginMs?: number;
   now?: () => number;
@@ -78,6 +91,7 @@ export function createTelegramLimiter({
   globalWindowMs = 1000,
   maxRetryAfterSeconds = 300,
   maxRetries = 3,
+  networkRetryDelaysMs = [2000, 5000, 15_000],
   retryMarginMs = 1000,
   now = Date.now,
   sleep = ms => new Promise<void>(resolve => setTimeout(resolve, ms)),
@@ -182,11 +196,31 @@ export function createTelegramLimiter({
 
     const call = async () => {
       let refusals = 0;
+      let networkFailures = 0;
 
       for (;;) {
         await takeTurn(lane, method, key, signal);
 
-        const response = await prev(method, payload, signal);
+        let response: Awaited<ReturnType<typeof prev>>;
+
+        try {
+          response = await prev(method, payload, signal);
+        } catch (error) {
+          const delay = networkRetryDelaysMs[networkFailures];
+
+          if (!(error instanceof HttpError) || method === 'getUpdates' || signal?.aborted || delay === undefined) {
+            throw error;
+          }
+
+          networkFailures += 1;
+          log(
+            `[telegram-limiter] ${method}${key ? ` to chat ${key}` : ''} got no answer ` +
+              `(failure ${networkFailures}): repeating in ${Math.ceil(delay / 1000)}s`,
+          );
+          await waitFor(delay, signal);
+
+          continue;
+        }
 
         if (response.ok || response.error_code !== 429) {
           return response;

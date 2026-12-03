@@ -118,6 +118,31 @@ describe('createSessionRun opening', () => {
     abort();
   });
 
+  test('a message whose file did not arrive tells the session of the file after the text', async () => {
+    const { ctx, pushed, abort } = probe();
+    const run = createSessionRun(declaration, 'Do the task', ctx);
+
+    await tick();
+    run.accept({
+      ...message('Here is the deck'),
+      payload: {
+        text: 'Here is the deck',
+        filesNotReceived: [{ originalFilename: 'deck.pdf', sizeBytes: 36_626_713, reason: 'Telegram gives a bot only files up to 20 MB' }],
+      },
+    } as unknown as Event);
+    run.accept({
+      ...message(''),
+      payload: { text: null, filesNotReceived: [{ originalFilename: 'telegram-photo-17.jpg', sizeBytes: null, reason: 'the download from Telegram failed (fetch failed)' }] },
+    } as unknown as Event);
+    await tick();
+
+    assert.deepEqual(pushed, [
+      'Here is the deck\n[the user sent a file that did not arrive: name=deck.pdf, size=35 MB — Telegram gives a bot only files up to 20 MB]',
+      '[the user sent a file that did not arrive: name=telegram-photo-17.jpg — the download from Telegram failed (fetch failed)]',
+    ]);
+    abort();
+  });
+
   test('a resumed run labels a child reply by its sender even on the first message', async () => {
     const { ctx, opened, abort } = probe({ sdkSessionId: 'sdk-3', interrupted: false });
     const run = createSessionRun(declaration, 'Do the task', ctx);

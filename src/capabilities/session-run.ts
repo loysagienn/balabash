@@ -76,18 +76,32 @@ function describeFiles(files: unknown[], who: string): string[] {
   return parts;
 }
 
-// A user message as the session reads it: the text, then the attached files.
+// Files of a message the channel could not take in (user.message
+// `filesNotReceived`): a line per file, so the session knows what the user
+// tried to send and why it has nothing to open.
+function describeFilesNotReceived(files: unknown[]): string[] {
+  return files.filter(isObject).map(
+    meta =>
+      `[the user sent a file that did not arrive${typeof meta.originalFilename === 'string' ? `: name=${meta.originalFilename}` : ''}${
+        typeof meta.sizeBytes === 'number' ? `, size=${readableSize(meta.sizeBytes)}` : ''
+      }${typeof meta.reason === 'string' ? ` — ${meta.reason}` : ''}]`,
+  );
+}
+
+// A user message as the session reads it: the text, then the attached files
+// and the files that did not arrive.
 function describeUserMessage(payload: Record<string, unknown>): string {
   const speaker = speakerOf(payload);
   const text = typeof payload.text === 'string' ? payload.text : '';
   const files = Array.isArray(payload.files) ? payload.files : [];
+  const filesNotReceived = Array.isArray(payload.filesNotReceived) ? payload.filesNotReceived : [];
   const parts: string[] = [];
 
   if (text) {
     parts.push(speaker ? `${speaker}: ${text}` : text);
   }
 
-  return [...parts, ...describeFiles(files, 'the user sent')].join('\n');
+  return [...parts, ...describeFiles(files, 'the user sent'), ...describeFilesNotReceived(filesNotReceived)].join('\n');
 }
 
 // The spawn prompt with the attachments of thread.started (payload.files)

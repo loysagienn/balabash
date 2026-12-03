@@ -219,13 +219,15 @@ function renderRawContentBlocks(content: unknown): { text: string | null; blocks
 }
 
 const renderers: Record<string, Renderer> = {
-  // payload: { text, blocks?, files?, identity }. The identity is collapsed
-  // into a display name; file metadata rides along for the model.
+  // payload: { text, blocks?, files?, filesNotReceived?, identity }. The
+  // identity is collapsed into a display name; file metadata rides along
+  // for the model, and so do the files the channel could not take in.
   'user.message': payload =>
     omitNullish({
       from: renderIdentity(payload.identity),
       text: typeof payload.text === 'string' && payload.text ? payload.text : undefined,
       files: Array.isArray(payload.files) && payload.files.length ? payload.files : undefined,
+      filesNotReceived: Array.isArray(payload.filesNotReceived) && payload.filesNotReceived.length ? payload.filesNotReceived : undefined,
     }),
 
   // payload: { content: ContentBlock[] } — the agent's own outgoing message.

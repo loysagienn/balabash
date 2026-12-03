@@ -15,14 +15,14 @@ import { prisma } from '../../db/client.ts';
 import { appendEvent } from '../../core/append.ts';
 import { SYSTEM_EXCEPTION, THREAD_CANCEL } from '../../core/envelope.ts';
 import type { ContentBlock, FileRef, JsonObject } from '../../core/contract.ts';
+import type { EventPayloads } from '../../core/event-types.ts';
 import { ensureMainThread, getMainThread, getThread } from '../../core/threads.ts';
 import { ingestFile } from '../../files/index.ts';
 import { createAuthCode } from '../../api/auth-codes.ts';
 import { resolveTelegramUser, telegramIdentity } from '../../users/index.ts';
 import type { UserRef } from '../../users/index.ts';
 import { createTelegramLimiter } from './limiter.ts';
-
-const TELEGRAM_DOWNLOAD_LIMIT_BYTES = 20 * 1024 * 1024;
+import { TELEGRAM_DOWNLOAD_LIMIT_BYTES, TelegramFileTooLargeError, describeFileNotReceived, downloadTelegramFile } from './file-intake.ts';
 
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -311,15 +311,21 @@ export async function initTelegramBot() {
 
     const blocks: ContentBlock[] = [];
     const fileMetas: JsonObject[] = [];
+    const filesNotReceived: NonNullable<EventPayloads['user.message']['filesNotReceived']> = [];
 
     if (telegramFile) {
-      let file: FileRef;
+      let file: FileRef | null = null;
+
+      const contentType = document?.mime_type ?? (photo ? 'image/jpeg' : null);
+      // A document may arrive without file_name, so branch on the document
+      // itself: the photo fallback only applies when there is no document.
+      const originalFilename = document
+        ? (document.file_name ?? buildDocumentFilename(message.message_id, contentType))
+        : `telegram-photo-${message.message_id}.jpg`;
 
       try {
         if (typeof telegramFile.file_size === 'number' && telegramFile.file_size > TELEGRAM_DOWNLOAD_LIMIT_BYTES) {
-          throw new Error(
-            `Telegram file is too large (${telegramFile.file_size} bytes; limit ${TELEGRAM_DOWNLOAD_LIMIT_BYTES})`,
-          );
+          throw new TelegramFileTooLargeError(telegramFile.file_size);
         }
 
         const remoteFile = await ctx.api.getFile(telegramFile.file_id);
@@ -328,20 +334,13 @@ export async function initTelegramBot() {
           throw new Error('Telegram did not return a file path');
         }
 
-        const response = await fetch(
+        const response = await downloadTelegramFile(
           `https://api.telegram.org/file/bot${config.telegramBotToken}/${remoteFile.file_path}`,
         );
 
         if (!response.ok || !response.body) {
           throw new Error(`Telegram file download failed: HTTP ${response.status} ${response.statusText}`);
         }
-
-        const contentType = document?.mime_type ?? (photo ? 'image/jpeg' : null);
-        // A document may arrive without file_name, so branch on the document
-        // itself: the photo fallback only applies when there is no document.
-        const originalFilename = document
-          ? (document.file_name ?? buildDocumentFilename(message.message_id, contentType))
-          : `telegram-photo-${message.message_id}.jpg`;
 
         file = await ingestFile({
           body: Readable.fromWeb(response.body as never),
@@ -354,9 +353,21 @@ export async function initTelegramBot() {
           scope: 'telegram',
         });
       } catch (error) {
+        // The file did not arrive; the message goes on without it. The user
+        // hears what happened from the bot at once, the thread gets the
+        // record of the file together with the message's text.
         const errorMessage = getErrorMessage(error);
+        const notReceived = describeFileNotReceived(error, {
+          name: document?.file_name ?? null,
+          storedName: originalFilename,
+          sizeBytes: telegramFile.file_size ?? null,
+        });
 
-        await ctx.reply(`Не удалось получить файл: ${errorMessage}`);
+        filesNotReceived.push(notReceived.entry);
+
+        await ctx.reply(notReceived.reply).catch(replyError => {
+          console.error('[telegram] failed to tell the user about a file that did not arrive:', replyError);
+        });
         await appendEvent({
           type: SYSTEM_EXCEPTION,
           actor: 'system',
@@ -366,19 +377,19 @@ export async function initTelegramBot() {
         }).catch(appendError => {
           console.error('[telegram] failed to journal file ingest error:', appendError);
         });
-
-        return;
       }
 
-      blocks.push(photo && !document ? { type: 'image', fileId: file.id } : { type: 'file', fileId: file.id });
-      fileMetas.push({
-        fileId: file.id,
-        contentType: file.contentType,
-        originalFilename: file.originalFilename,
-        sizeBytes: file.sizeBytes,
-        width: file.width,
-        height: file.height,
-      });
+      if (file) {
+        blocks.push(photo && !document ? { type: 'image', fileId: file.id } : { type: 'file', fileId: file.id });
+        fileMetas.push({
+          fileId: file.id,
+          contentType: file.contentType,
+          originalFilename: file.originalFilename,
+          sizeBytes: file.sizeBytes,
+          width: file.width,
+          height: file.height,
+        });
+      }
     }
 
     const text = message.text ?? message.caption ?? null;
@@ -388,7 +399,7 @@ export async function initTelegramBot() {
       return;
     }
 
-    if (!text && !blocks.length) {
+    if (!text && !blocks.length && !filesNotReceived.length) {
       return;
     }
 
@@ -402,6 +413,7 @@ export async function initTelegramBot() {
       payload: {
         text,
         ...(blocks.length ? { blocks, files: fileMetas } : {}),
+        ...(filesNotReceived.length ? { filesNotReceived } : {}),
         identity,
       },
     });

@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { Readable } from 'node:stream';
-import { Api, GrammyError, InputFile } from 'grammy';
+import { Api, GrammyError, HttpError, InputFile } from 'grammy';
 import { createTelegramLimiter } from './limiter.ts';
 import type { TelegramLimiterOptions } from './limiter.ts';
 
@@ -235,6 +235,50 @@ describe('telegram limiter', () => {
     assert.deepEqual(sent.map(item => item.tag), ['a', 'b']);
   });
 
+  const noAnswer = () => new HttpError("Network request for 'sendRichMessage' failed!", new Error('socket hang up'));
+
+  it('a call the network failed is made again after a pause, before the chat’s next ones', async () => {
+    const { call, settle, sent, logs } = stand({}, (item, index) => {
+      if (index < 2) {
+        throw noAnswer();
+      }
+
+      return { ok: true, result: item.tag };
+    });
+
+    const first = call('sendRichMessage', { chat_id: -1, tag: 'a' });
+    const second = call('sendRichMessage', { chat_id: -1, tag: 'b' });
+
+    assert.deepEqual(await settle(first), { ok: true, result: 'a' });
+    assert.deepEqual(await settle(second), { ok: true, result: 'b' });
+    assert.deepEqual(sent.map(item => [item.tag, item.at]), [['a', 0], ['a', 2000], ['a', 7000], ['b', 7000]]);
+    assert.equal(logs.filter(line => line.includes('got no answer')).length, 2);
+  });
+
+  it('gives up a call the network keeps failing: the error goes to the caller as it was', async () => {
+    const { call, settle, sent, time } = stand({}, () => {
+      throw noAnswer();
+    });
+
+    await assert.rejects(settle(call('sendRichMessage', { chat_id: -1 })), (error: unknown) => {
+      assert.ok(error instanceof HttpError);
+      assert.match(error.message, /Network request for 'sendRichMessage' failed!/);
+
+      return true;
+    });
+    assert.equal(sent.length, 4);
+    assert.equal(time(), 22_000);
+  });
+
+  it('does not repeat the update polling: grammY does it itself', async () => {
+    const { call, settle, sent } = stand({}, () => {
+      throw noAnswer();
+    });
+
+    await assert.rejects(settle(call('getUpdates', {})), HttpError);
+    assert.equal(sent.length, 1);
+  });
+
   it('a call abandoned by its caller does not sit out the pause', async () => {
     const controller = new AbortController();
     const { call, settle, sent, time } = stand({}, (item, index) => (index === 0 ? tooMany(120) : { ok: true, result: true }));
@@ -273,7 +317,14 @@ describe('telegram limiter under grammY', () => {
 
         requests.push(String(url).split('/').at(-1)!);
 
-        return json(answers[requests.length - 1] ?? { ok: true, result: { message_id: requests.length } });
+        const answer = answers[requests.length - 1] ?? { ok: true, result: { message_id: requests.length } };
+
+        // An Error among the answers is a request the network failed.
+        if (answer instanceof Error) {
+          throw answer;
+        }
+
+        return json(answer);
       }) as never,
     });
 
@@ -322,6 +373,16 @@ describe('telegram limiter under grammY', () => {
     assert.equal(sent.message_id, 2);
     assert.deepEqual(requests, ['sendDocument', 'sendDocument']);
     assert.equal(opened, 2);
+  });
+
+  it('a message whose request got no answer is sent again and the caller gets the sent one', async () => {
+    const { api, requests, time } = client([new TypeError('fetch failed'), { ok: true, result: { message_id: 42 } }]);
+
+    const sent = await api.sendRichMessage(-100, { markdown: 'hello' });
+
+    assert.equal(sent.message_id, 42);
+    assert.deepEqual(requests, ['sendRichMessage', 'sendRichMessage']);
+    assert.equal(time(), 2000);
   });
 
   it('a wait beyond the ceiling reaches the caller as the 429 it was', async () => {

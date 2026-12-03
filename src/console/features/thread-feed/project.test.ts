@@ -108,6 +108,27 @@ describe('projectFeed — messages', () => {
     );
   });
 
+  it('shows a file the channel could not take in as a line of the message, with the reason', () => {
+    resetSeq(1n);
+
+    const notReceived = { originalFilename: 'deck.pdf', sizeBytes: 36_626_713, reason: 'Telegram gives a bot only files up to 20 MB' };
+    const items = projectFeed(
+      [
+        event({ type: 'user.message', threadId: 't1', actor: 'user', payload: { text: 'the deck', filesNotReceived: [notReceived], identity: { userId: 'me' } } }),
+        event({ type: 'user.message', threadId: 't1', actor: 'user', payload: { text: null, filesNotReceived: [notReceived], identity: { userId: 'me' } } }),
+      ],
+      ctx,
+    );
+
+    assert.deepEqual(
+      items.map(item => (item.kind === 'message' ? item.text : item.kind)),
+      [
+        'the deck\n\nFile not received: deck.pdf — Telegram gives a bot only files up to 20 MB',
+        'File not received: deck.pdf — Telegram gives a bot only files up to 20 MB',
+      ],
+    );
+  });
+
   it('shows a reply somebody else wrote into a remote session under their name, not as yours', () => {
     resetSeq(1n);
 

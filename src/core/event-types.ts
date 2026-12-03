@@ -99,6 +99,10 @@ export type EventPayloads = {
     source?: string;
     files?: InboundFile[];
     blocks?: ContentBlock[];
+    // Files of the message the channel could not take in (Telegram: a file
+    // over the Bot API's download limit, a download the network failed):
+    // what is known of each and why it did not arrive.
+    filesNotReceived?: { originalFilename?: string | null; sizeBytes?: number | null; reason: string }[];
   };
   'agent.message': { content: ContentBlock[] };
   // A question of the agent that needs a human's decision (src/remote: the

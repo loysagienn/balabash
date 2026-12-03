@@ -711,7 +711,12 @@ class Builder {
     }
 
     if (is(event, 'user.message')) {
-      const text = event.payload.text ?? '';
+      // A file the channel could not take in has nothing to show as an
+      // attachment: it is a line of the message, with the reason.
+      const text = [
+        ...(event.payload.text ? [event.payload.text] : []),
+        ...(event.payload.filesNotReceived ?? []).map(file => `File not received${file.originalFilename ? `: ${file.originalFilename}` : ''} — ${file.reason}`),
+      ].join('\n\n');
       const atts = userAtts(event.payload, key);
 
       // A reply somebody else wrote into a remote session (the engine's
