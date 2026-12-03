@@ -144,6 +144,10 @@ export type EventPayloads = {
     runId?: string;
     status?: string;
     exitCode?: number;
+    // A failed coordinator turn: the model it ran on and, when the turn is
+    // retried at once on the fallback model, that model.
+    model?: string;
+    fallbackModel?: string;
   };
   // Historical requests from main identify the requester in the payload.
   'system.restart.requested': { reason: string; requestedBy?: string };

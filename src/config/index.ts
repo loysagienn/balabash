@@ -117,6 +117,15 @@ export const config = {
     return requireEnv(this.llmBackend === 'anthropic' ? 'MAIN_ANTHROPIC_MODEL' : 'MAIN_OPENAI_MODEL');
   },
 
+  // The model a turn is retried on when the backend cannot serve the
+  // coordinator model (MAIN_OPENAI_FALLBACK_MODEL), or null. Only under
+  // LLM_BACKEND=openai-compatible: a gateway over self-hosted models, where
+  // one model's server goes away while the others answer, and where no
+  // explicit prompt cache is lost by changing the model for a turn.
+  get mainFallbackModel(): string | null {
+    return this.llmBackend === 'openai-compatible' ? process.env.MAIN_OPENAI_FALLBACK_MODEL?.trim() || null : null;
+  },
+
   // Reasoning effort of the coordinator model where the backend takes one
   // (the Anthropic driver's output_config.effort). Default 'medium': the
   // secretary routes and relays; Opus 5.5 defaults to medium itself, set

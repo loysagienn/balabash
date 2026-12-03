@@ -15,6 +15,7 @@
 // generating output. The two share one request builder on purpose — any
 // parameter that differs between them would be a different cache entry.
 
+import { APIError } from 'openai';
 import type {
   Response,
   ResponseCreateParamsNonStreaming,
@@ -31,6 +32,21 @@ import type { startLlmRequestMetrics } from './llm-metrics.ts';
 // The contract types, re-exported for the readers that knew them here.
 export { MAX_TURN_ITERATIONS } from '../turn-contract.ts';
 export type { DispatchResult, FunctionCall, FunctionDefinition, TurnOutcome } from '../turn-contract.ts';
+
+// Whether a turn failed because the backend could not serve the model: no
+// connection or no answer in time (the SDK's errors without a status), a
+// server error, the model unknown to the server, or throttled. A request
+// the server refuses as malformed (400) and a turn the model itself did not
+// end are not: another model would get the same request.
+export function isModelUnavailable(error: unknown): boolean {
+  if (!(error instanceof APIError)) {
+    return false;
+  }
+
+  const { status } = error;
+
+  return status === undefined || status >= 500 || status === 404 || status === 408 || status === 429;
+}
 
 // The prompt in Responses API shape: each frozen chunk a user message, the
 // volatile status a developer message after them. A prewarm prompt has no

@@ -18,6 +18,7 @@ import { getFailingConsumers } from '../core/consumers.ts';
 import { getPendingRestart } from '../runtime/restart.ts';
 import { buildTurnPrompt, buildKeepalivePrompt, catalogOpenings, markPromptStateWarm } from '../harness/openai/prompt-builder.ts';
 import { getLlmBackend } from '../harness/openai/backend.ts';
+import { isModelUnavailable } from '../harness/openai/turn.ts';
 import { getTurnDriver, type TurnClients } from '../harness/turn-driver.ts';
 import { createJournalWriter } from '../harness/session-journal.ts';
 import type { JournalWriter } from '../harness/session-journal.ts';
@@ -292,7 +293,7 @@ export function createCoordinatorRun({ threadId, workspaceId }: { threadId: stri
     armKeepalive();
   };
 
-  const turn = async (): Promise<void> => {
+  const turn = async (model: string): Promise<void> => {
     const events = await getTranscript(threadId, { last: HISTORY_LIMIT });
 
     if (!events.length) {
@@ -304,7 +305,7 @@ export function createCoordinatorRun({ threadId, workspaceId }: { threadId: stri
     const children = await listThreads(workspaceId, { status: 'active', parentId: threadId });
     const projects = await listProjects(workspaceId, { archived: false });
 
-    const head = { model: config.mainModel, ...port.head };
+    const head = { model, ...port.head };
     const prompt = buildTurnPrompt({
       threadId,
       events,
@@ -333,7 +334,7 @@ export function createCoordinatorRun({ threadId, workspaceId }: { threadId: stri
         workspaceId,
         threadId,
         lastSeq,
-        requestedModel: config.mainModel,
+        requestedModel: model,
         purpose: 'turn',
       },
       dispatch: async call => port.dispatch(call, openings),
@@ -345,6 +346,40 @@ export function createCoordinatorRun({ threadId, workspaceId }: { threadId: stri
     lastTurnAt = Date.now();
   };
 
+  // A failed turn is journaled into the thread; it does not self-retrigger
+  // — the next wake comes from the next event. The one exception: a model
+  // the backend could not serve hands the turn to the fallback model, when
+  // one is configured. The retry is a turn of its own, built from a fresh
+  // snapshot of the log, so whatever the failed attempt had already done
+  // (its calls and messages are events) is in front of the fallback model;
+  // the failure is journaled first and names the model that takes over.
+  // Every turn starts on the coordinator model again: the backend's own
+  // retries are the only wait, and the turn after the outage needs no
+  // switch back. Returns the fallback model the turn is to be retried on.
+  const failed = async (error: unknown, model: string, retry: boolean): Promise<string | null> => {
+    const configured = retry && isModelUnavailable(error) ? config.mainFallbackModel : null;
+    const fallbackModel = configured === model ? null : configured;
+
+    console.error(`[coordinator:${threadId}] turn failed on ${model}${fallbackModel ? `, retrying on ${fallbackModel}` : ''}:`, error);
+
+    await appendEvent({
+      type: SYSTEM_EXCEPTION,
+      actor: 'system',
+      workspaceId,
+      threadId,
+      payload: {
+        scope: 'coordinator-turn',
+        error: error instanceof Error ? error.message : String(error),
+        model,
+        ...(fallbackModel ? { fallbackModel } : {}),
+      },
+    }).catch(appendError => {
+      console.error(`[coordinator:${threadId}] failed to journal turn error:`, appendError);
+    });
+
+    return fallbackModel;
+  };
+
   const loop = async (): Promise<void> => {
     running = true;
     activeTurns += 1;
@@ -353,25 +388,21 @@ export function createCoordinatorRun({ threadId, workspaceId }: { threadId: stri
       while (wakePending) {
         wakePending = false;
 
-        try {
-          await turn();
-        } catch (error) {
-          console.error(`[coordinator:${threadId}] turn failed:`, error);
+        const model = config.mainModel;
+        let fallbackModel: string | null = null;
 
-          // A failed turn is journaled into the thread; it does not
-          // self-retrigger — the next wake comes from the next event.
-          await appendEvent({
-            type: SYSTEM_EXCEPTION,
-            actor: 'system',
-            workspaceId,
-            threadId,
-            payload: {
-              scope: 'coordinator-turn',
-              error: error instanceof Error ? error.message : String(error),
-            },
-          }).catch(appendError => {
-            console.error(`[coordinator:${threadId}] failed to journal turn error:`, appendError);
-          });
+        try {
+          await turn(model);
+        } catch (error) {
+          fallbackModel = await failed(error, model, true);
+        }
+
+        if (fallbackModel) {
+          try {
+            await turn(fallbackModel);
+          } catch (error) {
+            await failed(error, fallbackModel, false);
+          }
         }
       }
     } finally {

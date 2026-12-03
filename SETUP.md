@@ -55,7 +55,10 @@ the next boot reports into the log.
   `HTTP_PORT`, `SESSION_PEPPER`, and the secretary's backend — `OPENAI_API_KEY`
   + `MAIN_OPENAI_MODEL` (`LLM_BACKEND=openai`, the default, or
   `openai-compatible` with `OPENAI_BASE_URL`) or `MAIN_ANTHROPIC_API_KEY` +
-  `MAIN_ANTHROPIC_MODEL` (`LLM_BACKEND=anthropic`). `OPENAI_API_KEY` is also
+  `MAIN_ANTHROPIC_MODEL` (`LLM_BACKEND=anthropic`). With `openai-compatible`,
+  `MAIN_OPENAI_FALLBACK_MODEL` names a second model of the same server: a
+  turn the server could not serve on the main model is retried on it once,
+  after the failure is journaled. `OPENAI_API_KEY` is also
   the key of the workspace annotation indexer (`INDEXER_ENABLED=false`
   switches it off). Never set `ANTHROPIC_API_KEY` in the app's environment:
   the Claude Agent SDK sessions inherit it and would bill that key instead of
