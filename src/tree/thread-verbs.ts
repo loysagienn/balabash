@@ -309,7 +309,7 @@ const spawnAgent = capability({
   input: z.strictObject({
     agent: z.string().describe('Name of the agent.'),
     title: z.string().describe("Names the task, not the agent; in the user's language."),
-    prompt: z.string().describe('The task, with everything the agent starts from.').optional(),
+    prompt: z.string().describe('The task as the agent reads it in its own thread, with all it starts from: what to do and who it talks to, never the launch itself.').optional(),
     adopt: z
       .string()
       .describe('Remote agents: id or link of an existing session to attach instead of starting one.')
