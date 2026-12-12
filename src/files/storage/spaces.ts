@@ -12,6 +12,7 @@ import {
   type PutObjectCommandInput,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { PassThrough, Readable, finished } from 'node:stream';
 import { config } from '../../config/index.ts';
 
 export type StorageBody = PutObjectCommandInput['Body'];
@@ -36,7 +37,7 @@ function createStorageClient(): S3Client {
   });
 }
 
-export async function uploadStorageObject(input: {
+type UploadInput = {
   bucket: string;
   key: string;
   body: StorageBody;
@@ -45,19 +46,72 @@ export async function uploadStorageObject(input: {
   cacheControl?: string | null;
   // Cuts the upload: the request is dropped.
   signal?: AbortSignal;
-}) {
-  return createStorageClient().send(
-    new PutObjectCommand({
-      Bucket: input.bucket,
-      Key: input.key,
-      Body: input.body,
-      ContentType: input.contentType ?? undefined,
-      ContentLength: input.contentLength ?? undefined,
-      CacheControl: input.cacheControl ?? undefined,
-      ACL: 'private',
-    }),
-    { abortSignal: input.signal },
-  );
+};
+
+// A body that is a stream may fail midway: the client of an upload left, a
+// download broke. The SDK is never shown that failure. It hashes a streamed
+// body for the checksum it sends after it, and the promise of that hash,
+// rejected by the failure of the stream, is awaited only at the stream's
+// end: nobody hears it, and a rejection nobody hears ends a Node process.
+// So the SDK reads a stream of its own, fed from the body: when the body
+// fails, that stream closes without an error and the request is dropped,
+// and the upload fails with the failure of the body itself.
+function shieldBody(source: Readable): { body: Readable; cut: AbortSignal; failure: () => { error: unknown } | null; close: () => void } {
+  const body = new PassThrough();
+  const cut = new AbortController();
+  let failure: { error: unknown } | null = null;
+
+  // The readable side alone: a transform's writable side is its feeder's.
+  finished(source, { writable: false }, error => {
+    if (!error) {
+      return;
+    }
+
+    failure = { error };
+    cut.abort();
+    close();
+  });
+  source.pipe(body);
+
+  // Unpiped first: a chunk written into a closed stream would be an error of it.
+  function close(): void {
+    source.unpipe(body);
+    body.destroy();
+  }
+
+  return { body, cut: cut.signal, failure: () => failure, close };
+}
+
+export async function uploadStorageObject(input: UploadInput) {
+  return putStorageObject(createStorageClient(), input);
+}
+
+// The upload over a given client (the tests point one at a server of their own).
+export async function putStorageObject(client: S3Client, input: UploadInput) {
+  const shield = input.body instanceof Readable ? shieldBody(input.body) : null;
+  const signals = [input.signal, shield?.cut].filter(signal => signal !== undefined);
+
+  try {
+    return await client.send(
+      new PutObjectCommand({
+        Bucket: input.bucket,
+        Key: input.key,
+        Body: shield ? shield.body : input.body,
+        ContentType: input.contentType ?? undefined,
+        ContentLength: input.contentLength ?? undefined,
+        CacheControl: input.cacheControl ?? undefined,
+        ACL: 'private',
+      }),
+      { abortSignal: signals.length > 1 ? AbortSignal.any(signals) : signals[0] },
+    );
+  } catch (error) {
+    const failure = shield?.failure();
+
+    throw failure ? failure.error : error;
+  } finally {
+    // A request that failed on its own leaves the body half-read: nothing reads the rest.
+    shield?.close();
+  }
 }
 
 export async function deleteStorageObject(bucket: string, key: string): Promise<void> {

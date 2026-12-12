@@ -44,7 +44,10 @@ under `supervisor.js`, which reads exit codes alone: `42` — a restart was
 requested and the safe window reached, relaunch at once; `0` — stop; anything
 else — a crash, relaunch with backoff, and after three quick crashes roll
 `dist/` back to the last bundle that stayed up for a minute, leaving a marker
-the next boot reports into the log.
+the next boot reports into the log. A promise rejection nobody handled is a
+crash only while the app boots; a running app journals it as a
+`system.exception` (scope `unhandled-rejection`), shown in the console's bell
+and in the log of its System screen, and goes on.
 
 ## What an installation needs
 

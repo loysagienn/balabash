@@ -33,6 +33,7 @@ import { startBrowserLink } from './browser-link/index.ts';
 import { startThreadRouter } from './runtime/router.ts';
 import { isRemoteEngineBusy, openRemoteThread, remoteFacade, startRemoteEngine } from './remote/engine.ts';
 import { RESTART_EXIT_CODE, completePendingRestarts, startRestartModule } from './runtime/restart.ts';
+import { journalUnhandledRejections } from './runtime/unhandled-rejections.ts';
 import { initTelegramBot } from './adapters/telegram/bot.ts';
 import { isTelegramDeliveryBusy, startTelegramDelivery } from './adapters/telegram/delivery.ts';
 import { startCcrAdapter } from './adapters/ccr/index.ts';
@@ -256,6 +257,11 @@ consumers.push(
     onRestartWindow: () => shutdown(RESTART_EXIT_CODE),
   }),
 );
+
+// From here on a rejection nobody handled is journaled and the process goes
+// on. Until here it ends the process, as Node has it: a bundle that cannot
+// boot must crash, so that the supervisor rolls back to the last good one.
+journalUnhandledRejections();
 
 console.log('[app] balabash is running');
 
