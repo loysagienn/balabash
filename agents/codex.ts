@@ -30,7 +30,7 @@ export const agent = {
 
   session: {
     instructions: managerInstructions(),
-    model: 'gpt-6.2-astra',
+    model: 'gpt-6.3-astra',
     effort: 'high',
     preset: 'full',
     cwd: (workspaceId: string) => workspaceFilesDir(workspaceId),

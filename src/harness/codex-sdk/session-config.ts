@@ -15,16 +15,28 @@ export type CodexSessionConfig = NonNullable<CodexOptions['config']>;
 // session (the session journal maps the `reasoning` item to
 // session.thinking). Codex asks the API for `summary: "auto"` unless told
 // otherwise, and "auto" resolves to the model's own default — for the Astra
-// models (gpt-6-astra, gpt-6.2-astra) the CLI's model metadata says
-// `default_reasoning_summary: "none"`, so the reasoning items came back with
-// an empty summary and the SDK stream never carried a `reasoning` item (the
-// live log had no Codex thought at all, 2026-10-10). The thread options of
-// the SDK have no field for it; the config key does the job: with "detailed"
-// the `item.completed` of the reasoning item arrives with the summary's text
-// (probed with `codex exec --json`: gpt-6-astra 2026-10-10, gpt-6.2-astra
-// 2026-11-19). "detailed" over "concise": the row shows the thought itself,
-// as the Claude feed does, not a headline.
+// models (gpt-6-astra, gpt-6.2-astra, gpt-6.3-astra) the CLI's model metadata
+// says `default_reasoning_summary: "none"`, so the reasoning items came back
+// with an empty summary and the SDK stream never carried a `reasoning` item
+// (the live log had no Codex thought at all, 2026-10-10). The thread options
+// of the SDK have no field for it; the config key does the job: with
+// "detailed" the `item.completed` of the reasoning item arrives with the
+// summary's text (probed with `codex exec --json`: gpt-6-astra 2026-10-10,
+// gpt-6.2-astra 2026-11-19, gpt-6.3-astra 2026-12-12). "detailed" over
+// "concise": the row shows the thought itself, as the Claude feed does, not a
+// headline.
 export const CODEX_REASONING_SUMMARY = 'detailed';
+
+// How the summaries are delivered. The CLI asks the API for them concurrently
+// with the output by default (`stream_options.reasoning_summary_delivery:
+// "sequential_cutoff"`, the `concurrent_reasoning_summaries` feature), and
+// under that delivery gpt-6.3-astra returns every reasoning item with an
+// empty summary whatever `model_reasoning_summary` says — no Thought rows
+// again. With the feature off the summaries arrive as they do for the other
+// models (probed with `codex exec --json` on CLI 0.177.3, 2026-12-12: six
+// turns without a summary under the default, three with one under this
+// setting; gpt-6.2-astra summarizes under both).
+export const CODEX_CONCURRENT_REASONING_SUMMARIES = false;
 
 // What a session may switch on beyond the base: Codex's built-in image
 // generation (the image_gen tool inside exec plus the bundled imagegen skill)
@@ -71,6 +83,7 @@ export function codexSessionConfig(instructions: string, bridgeUrl: string, enab
       // Goals (per-turn token and time budgets the model sets itself) — the
       // platform keeps the limits; the tools only cost context.
       goals: false,
+      concurrent_reasoning_summaries: CODEX_CONCURRENT_REASONING_SUMMARIES,
       image_generation: enabled.imageGeneration,
     },
     skills: enabled.imageGeneration
