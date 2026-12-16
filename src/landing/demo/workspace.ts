@@ -274,7 +274,7 @@ export function workspaceSnapshot(at: Clock, extra: Partial<SnapshotResponse> = 
     agent('architect', 'claude', 'Architectural reasoning and audits. Advises, never implements.'),
     agent('designer', 'claude', 'Interface design in Claude Design.'),
     agent('browser', 'claude', 'Operates a real browser under step-by-step instructions.', { modes: ['headless'], defaultMode: 'headless' }),
-    agent('gardener', 'claude', 'Keeps the project libraries in order.', { modes: ['headless'], defaultMode: 'headless' }),
+    agent('gardener', 'codex', 'Keeps the project libraries in order.', { modes: ['headless'], defaultMode: 'headless' }),
   ];
 
   const tasks = [

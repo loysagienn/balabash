@@ -68,7 +68,7 @@ export const agent = {
     'entry AGENTS.md, and reports every removal. Spawn it when the user asks to tidy a project up or accepts a ' +
     'suggestion to; name the project in the prompt.',
   icon: '🌿',
-  sdk: 'claude',
+  sdk: 'codex',
   modes: ['user'],
   defaultMode: 'user',
   workspaceDisk: true,
@@ -91,7 +91,8 @@ ${OUTPUT_NOTE}
 ${REMOTE_AGENTS_NOTE}
 
 End the thread when the pass is reported and the user has no follow-ups (or asks to stop); pending questions to the user keep the thread open. Stay with the assigned project: a request to tend another project is a new thread.`,
-    model: 'claude-opus-5-5',
+    model: 'gpt-6.3-astra',
+    effort: 'high',
     preset: 'full',
     cwd: (workspaceId: string) => workspaceFilesDir(workspaceId),
   },

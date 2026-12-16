@@ -275,6 +275,8 @@ describe('agent passports', () => {
     assert.ok(['get_event', 'fetch_thread_file', 'system_request_restart', 'get_file_url', 'workspace_query'].every(name => engineer.has(name)));
     assert.ok(!engineer.has('view_file') && !engineer.has('workspace_apps_list'));
 
+    assert.ok((await vertices('codex')).has('system_request_restart'));
+
     const auth = await vertices('auth');
     assert.ok(auth.has('spawn_agent') && auth.has('connections_list') && auth.has('get_event'));
     assert.ok(!auth.has('fetch_thread_file') && !auth.has('import_file'));

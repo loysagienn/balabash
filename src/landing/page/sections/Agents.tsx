@@ -38,7 +38,7 @@ const AGENTS = [
   },
   {
     name: 'gardener',
-    backend: 'Claude',
+    backend: 'Codex',
     text: 'One care pass over a project library: drains the inbox into the settled files and the journal, reports every removal.',
   },
   {

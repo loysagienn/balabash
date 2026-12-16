@@ -1,7 +1,6 @@
-// Codex agent: the manager on OpenAI Codex. Same brief, same access profile,
-// same browser sub-agent and the same workbench (the workspace file area as
-// cwd) as the manager agent — the role is shared through roles/manager; only
-// the backend differs: an OpenAI Codex session with its native tool set
+// Codex agent: the manager on OpenAI Codex. It shares the manager's brief,
+// general access profile, browser sub-agent and workbench, and can also
+// request a Balabash restart. It runs an OpenAI Codex session with its native tool set
 // (shell, file editing, web search) plus the turn's Balabash catalog over MCP. The session runs in an isolated CODEX_HOME
 // (harness/codex-sdk/codex-home), so nothing from the host user's ~/.codex —
 // personal AGENTS.md, MCP servers, memories — reaches it. Fully declarative:
@@ -14,8 +13,8 @@ import { MANAGER_AGENTS, managerInstructions } from './roles/manager.ts';
 export const agent = {
   name: 'codex',
   description:
-    'Start a manager thread on OpenAI Codex — the same general-purpose manager (same brief, tools, workbench ' +
-    'and browser sub-agent) as the manager agent, running as an autonomous Codex session instead of Claude. ' +
+    'Start a general-purpose manager thread on OpenAI Codex. It shares the manager’s brief, workbench ' +
+    'and browser sub-agent, and can request a Balabash restart. ' +
     'The thread opens as a separate user-facing thread where the user talks to it directly; a task may be given upfront, ' +
     'or the prompt may say the thread starts open-ended. Start it when the user asks for Codex explicitly, ' +
     'or wants a task done by the OpenAI model.',
@@ -24,7 +23,7 @@ export const agent = {
   modes: ['user'],
   defaultMode: 'user',
   workspaceDisk: true,
-  access: { profile: 'general' },
+  access: { profile: 'general', nodes: ['system'] },
   agents: MANAGER_AGENTS,
   notification: 'normal',
 
