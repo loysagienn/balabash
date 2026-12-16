@@ -122,7 +122,7 @@ test('written installation modules join the published tree and its consumers', a
   await t.test('offline samples match independent first openings and leave the journal alone', async () => {
     for (const mode of ['function', 'root-functions'] as const) {
       const port = await createCatalogPort(agent, workspaceId, mainThreadId, mode);
-      assert.doesNotMatch(port.instructions, /meter_room_read/);
+      assert.doesNotMatch(port.instructions, /meter_room_read|do_nothing|send_message with /);
       const count = await prisma.event.count();
       const samples = await Array.fromAsync(port.sampleOpenings());
       assert.equal(await prisma.event.count(), count);

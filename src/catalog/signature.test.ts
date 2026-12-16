@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { z } from 'zod';
+import type { PortActionName } from './actions.ts';
 import { buildCatalog } from './catalog.ts';
 import { capability } from './definition.ts';
 import { capabilitySignature } from './describe.ts';
@@ -11,7 +12,7 @@ import { testCatalog } from './test-tree.ts';
 
 const catalog = testCatalog();
 
-function action(name: 'describe' | 'call' | 'run_program'): string {
+function action(name: PortActionName): string {
   const found = catalog.actions.get(name);
 
   assert.ok(found);
@@ -69,20 +70,7 @@ describe('the signature printer', () => {
     );
   });
 
-  it('prints call and run_program: verbatim types, an integer range with a default', () => {
-    assert.equal(
-      action('call'),
-      [
-        '/**',
-        ' * Call a capability by its full name. The input and the returned value follow the signature `describe` shows.',
-        ' */',
-        'call(input: {',
-        '  name: string;  // Full name of the capability.',
-        "  input?: JsonObject;  // Form set by the capability's signature.",
-        '}): JsonValue',
-      ].join('\n'),
-    );
-
+  it('prints run_program with an integer range and a default', () => {
     assert.equal(
       action('run_program').split('\n').slice(-4).join('\n'),
       [
@@ -114,11 +102,6 @@ describe('the signature printer', () => {
         '  height: number | null;  // Pixels; images only.',
         '};',
       ].join('\n'),
-    );
-
-    assert.equal(
-      type('JsonObject'),
-      "/** A JSON object carried verbatim in another system's format; the field that uses it names what sets its form. */\ntype JsonObject = { [key: string]: JsonValue };",
     );
 
     assert.equal(

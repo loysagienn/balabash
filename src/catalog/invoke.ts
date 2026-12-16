@@ -15,7 +15,6 @@
 //
 // The host journals the input and outcome around this path.
 
-import { ACTIONS, isActionName } from './actions.ts';
 import { ACCOUNT_FIELD, accountConnectionOf, connectionOf } from './catalog.ts';
 import type {
   AccountAuthority,
@@ -28,8 +27,8 @@ import type {
 import { capabilitySignature } from './describe.ts';
 import { CapabilityError, toCapabilityError } from './errors.ts';
 import { grantedVertex, nearestNodeHint, type ConnectionsPort, type Grant } from './grant.ts';
-import { invalidInput, issuesOf, issuesText, parseActionInput, ruleIssues, type Issue } from './input.ts';
-import type { JsonObject, JsonValue } from './json.ts';
+import { invalidInput, issuesOf, issuesText, ruleIssues, type Issue } from './input.ts';
+import type { JsonValue } from './json.ts';
 import type { AccountValue } from './types.ts';
 
 export type InvokeEnv = {
@@ -194,13 +193,4 @@ export async function invokeCapability(grant: Grant, name: string, input: unknow
   } catch (error) {
     throw toCapabilityError(error);
   }
-}
-
-// Validate the envelope before the journal attributes the call to its target.
-export function parseCallTarget(grant: Grant, input: unknown): { name: string; input?: JsonObject } {
-  const target = parseActionInput(grant, ACTIONS.call, input) as { name: string; input?: JsonObject };
-  if (isActionName(target.name) && grant.actions.has(target.name)) {
-    throw new CapabilityError('invalid_input', `Call the function ${target.name} directly.`);
-  }
-  return target;
 }

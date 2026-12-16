@@ -186,7 +186,7 @@ export async function runTurn({
             ] : outcome.text,
           });
           if (outcome.definition) {
-            if (backend.kind === 'openai-compatible') {
+            if (!backend.statefulTurns) {
               // This turn only. Preserve the initial head and earlier requests.
               tools = [...tools, outcome.definition];
             } else {

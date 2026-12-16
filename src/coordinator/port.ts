@@ -4,9 +4,12 @@ import type { CatalogOpeningContext, FunctionCall } from '../harness/turn-contra
 import { createCatalogPort } from '../harness/catalog-port.ts';
 import { buildCoordinatorInstructions, END_TURN_FUNCTION, turnContractOf } from './instructions.ts';
 
+const COMPATIBLE_RULE = 'For example, to say "Hello", call send_message with {"text":"Hello"}. To end the turn, call do_nothing with {}.';
+
 export async function coordinatorPort(workspaceId: string, threadId: string) {
   const backend = getLlmBackend().kind;
-  const instructions = buildCoordinatorInstructions(turnContractOf(backend));
+  const instructions = buildCoordinatorInstructions(turnContractOf(backend)) +
+    (backend === 'openai-compatible' ? '\n\n' + COMPATIBLE_RULE : '');
   const port = await createCatalogPort(coordinator, workspaceId, threadId, backend === 'openai-compatible' ? 'root-functions' : 'function');
   const head = { instructions: instructions + '\n\n' + port.instructions, tools: port.tools };
   if (backend === 'anthropic') {

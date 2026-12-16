@@ -6,7 +6,7 @@ import { describe, it } from 'node:test';
 import { CapabilityError, toCapabilityError } from './errors.ts';
 import { computeGrant, type GrantPolicy } from './grant.ts';
 import type { CallContext } from './definition.ts';
-import { accountAuthority, parseCallTarget, invokeCapability, secretAuthority } from './invoke.ts';
+import { accountAuthority, invokeCapability, secretAuthority } from './invoke.ts';
 import { describe as describeVertex } from './describe.ts';
 import { CALLER, OLD, WORK, testCatalog, testConnections, type Calls } from './test-tree.ts';
 
@@ -361,15 +361,6 @@ describe('the call of a capability', () => {
     await invokeCapability(grant, 'get_note', { id: 1 }, { ...env, signal: controller.signal });
 
     assert.equal(calls[0]?.ctx.signal, controller.signal);
-  });
-});
-
-describe('the call envelope', () => {
-  it('validates the target and preserves omitted input', async () => {
-    const grant = await grantOf();
-    assert.deepEqual(parseCallTarget(grant, { name: 'notes_archive_purge' }), { name: 'notes_archive_purge' });
-    assert.throws(() => parseCallTarget(grant, { name: 'notes_archive_purge', input: null }), { kind: 'invalid_input' });
-    assert.throws(() => parseCallTarget(grant, null), { kind: 'invalid_input' });
   });
 });
 

@@ -5,7 +5,7 @@
 // budget or a field comment repeated verbatim is a warning.
 
 import { createHash } from 'node:crypto';
-import { ACTIONS, ACTION_NAMES, type ActionName } from './actions.ts';
+import { ACTIONS, ACTION_NAMES, PORT_ACTION_NAMES, type PortActionName } from './actions.ts';
 import type {
   AccountConnection,
   Capability,
@@ -69,14 +69,14 @@ export type CatalogCapability = {
 
 export type CatalogVertex = CatalogNode | CatalogCapability;
 
-export type CatalogAction = Callable & { name: ActionName; types: string[] };
+export type CatalogAction = Callable & { name: PortActionName; types: string[] };
 
 export type Catalog = {
   root: CatalogNode;
   // Every vertex by its full name; the root is ''.
   vertices: ReadonlyMap<string, CatalogVertex>;
   types: ReadonlyMap<string, TypeDefinition>;
-  actions: ReadonlyMap<ActionName, CatalogAction>;
+  actions: ReadonlyMap<PortActionName, CatalogAction>;
 };
 
 export class CatalogBuildError extends Error {
@@ -592,9 +592,9 @@ export function buildCatalog(root: RootDefinition): { catalog: Catalog; warnings
     return used;
   };
 
-  const actions = new Map<ActionName, CatalogAction>();
+  const actions = new Map<PortActionName, CatalogAction>();
 
-  for (const name of ACTION_NAMES) {
+  for (const name of PORT_ACTION_NAMES) {
     const definition = ACTIONS[name];
     const input = convert(`${name} input`, () => toCatalogSchema(definition.input, 'input').schema);
     const output = convert(`${name} output`, () => toCatalogSchema(definition.output, 'output').schema);

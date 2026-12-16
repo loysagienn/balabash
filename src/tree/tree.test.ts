@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { CapabilityError, computeGrant, invokeCapability } from '../catalog/index.ts';
+import { ACTION_NAMES, CapabilityError, computeGrant, invokeCapability } from '../catalog/index.ts';
 import type { ConnectionsPort, ErrorKind, Grant } from '../catalog/index.ts';
 import type { JsonObject } from '../core/contract.ts';
 import { startStand } from '../test-support/stand.ts';
@@ -205,7 +205,7 @@ describe('the tree', () => {
   });
 
   test('a recipe of the root is in its guide only together with the capability it names', () => {
-    const names = new Set([...tree.catalog().vertices.keys(), ...tree.catalog().actions.keys()]);
+    const names = new Set([...tree.catalog().vertices.keys(), ...ACTION_NAMES]);
 
     for (const recipe of tree.root.guide ?? []) {
       for (const required of recipe.requires ?? []) {

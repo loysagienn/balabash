@@ -1,7 +1,7 @@
 // The catalog view for a port that assembles the model's context.
-import { catalogContext, catalogInstructions, grantKey, grantedCapabilities, guideForLeaf, portActions, sampleOpenings, vertexLine } from './catalog-context.ts';
+import { catalogContext, catalogInstructions, grantKey, grantedCapabilities, guideForLeaf, sampleOpenings, vertexLine } from './catalog-context.ts';
 import {
-  FileRef, portSchema, grantedChildren, grantedVertex, ruleText, toCapabilityError, returnTypeText,
+  FileRef, PORT_ACTION_NAMES, portSchema, grantedChildren, grantedVertex, ruleText, toCapabilityError, returnTypeText,
   type DescribeValue, type Catalog, type CatalogAction, type CatalogCapability, type FileRefValue, type Grant, type JsonValue,
 } from '../catalog/index.ts';
 import type { AgentPassport } from '../core/contract.ts';
@@ -33,7 +33,7 @@ function definition(tree: Catalog, entry: CatalogAction | CatalogCapability): Fu
 export async function createCatalogPort(agent: AgentPassport, workspaceId: string, threadId: string, opening: 'function' | 'root-functions') {
   const { grant, connections } = await catalogContext(agent, workspaceId, threadId);
   const tree = grant.catalog;
-  const tools = portActions.map(name => definition(tree, tree.actions.get(name)!));
+  const tools = PORT_ACTION_NAMES.map(name => definition(tree, tree.actions.get(name)!));
   const rootsReady = opening === 'root-functions';
   if (rootsReady) {
     for (const child of grantedChildren(grant, tree.root)) {
@@ -91,12 +91,12 @@ export async function createCatalogPort(agent: AgentPassport, workspaceId: strin
     return Array.from(grantedCapabilities(grant), vertex => definition(tree, vertex));
   }
 
-  const instructions = catalogInstructions(grant,
-    rootsReady ?
-    'Call available functions directly by name. Root capabilities already have their input schemas loaded. ' +
-    'For example, send_message takes {"text":"Hello"}. To add a missing capability for this turn, use describe with its full name, ' +
-    'even if it appears in the transcript. Only inside run_program use call(name, input). End the turn with do_nothing({}) directly.' :
-    'Use describe to add a capability to the available functions. If its name appears only in the transcript, describe it again. Call the function by its catalog name.');
+  const rule = rootsReady
+    ? 'Call available functions directly by name. Root capabilities already have their input schemas loaded. ' +
+      'Use describe with a capability’s full name to load its schema for the rest of this turn. ' +
+      'If you already have its signature, you can call it directly. Use call(name, input) only inside run_program.'
+    : 'Use describe to add a capability to the available functions. If its name appears only in the transcript, describe it again. Call the function by its catalog name.';
+  const instructions = catalogInstructions(grant, rule);
   return { instructions, tools, capabilityDefinitions, dispatch, grantKey: grantKey(grant),
     sampleOpenings: () => sampleOpenings(grant, connections, opened => renderOpening(opened, new Set())),
   };

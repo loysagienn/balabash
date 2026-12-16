@@ -18,7 +18,7 @@
 export {
   ACTIONS,
   ACTION_NAMES,
-  isActionName,
+  PORT_ACTION_NAMES,
   type ActionDefinition,
   type ActionName,
   type DescribeValue,
@@ -78,7 +78,7 @@ export {
   type Grant,
   type GrantPolicy,
 } from './grant.ts';
-export { accountAuthority, parseCallTarget, invokeCapability, secretAuthority, type InvokeEnv } from './invoke.ts';
+export { accountAuthority, invokeCapability, secretAuthority, type InvokeEnv } from './invoke.ts';
 export type { JsonSchema } from './json.ts';
 export {
   consoleTail,
