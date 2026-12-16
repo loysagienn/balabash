@@ -7,7 +7,8 @@
 // previous_response_id and only the outputs; without them it carries the
 // whole input so far plus the response's own output items (function_call,
 // reasoning, message — a reasoning model needs its reasoning echoed back)
-// plus the outputs. Everything else about the request is identical.
+// plus the outputs. Stateless requests carry newly opened definitions in
+// tools, while OpenAI accepts additional_tools in the input stream.
 //
 // Also home of the prompt-cache prewarm ping (prewarmPrompt, explicit
 // prompt cache only): the same request shape with
@@ -185,7 +186,12 @@ export async function runTurn({
             ] : outcome.text,
           });
           if (outcome.definition) {
-            outputs.push({ type: 'additional_tools', role: 'developer', tools: [outcome.definition] });
+            if (backend.kind === 'openai-compatible') {
+              // This turn only. Preserve the initial head and earlier requests.
+              tools = [...tools, outcome.definition];
+            } else {
+              outputs.push({ type: 'additional_tools', role: 'developer', tools: [outcome.definition] });
+            }
           }
           break;
 

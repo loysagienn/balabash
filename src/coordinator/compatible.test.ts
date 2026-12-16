@@ -4,11 +4,13 @@ import { test } from 'node:test';
 import type { Response, ResponseCreateParamsNonStreaming } from 'openai/resources/responses/responses';
 import { startStand } from '../test-support/stand.ts';
 
-test('compatible Responses opens signatures and journals the actual capability under the wire call id', async t => {
+test('compatible Responses offers root functions and adds described capabilities to tools for this turn', async t => {
   const stand = await startStand();
   t.after(() => stand.stop());
   process.env.LLM_BACKEND = 'openai-compatible';
   process.env.MAIN_OPENAI_MODEL = 'stand-model';
+  const { loadAgents } = await import('../capabilities/agent-catalog.ts');
+  loadAgents();
   const { createCoordinatorRun, hasActiveCoordinatorTurns } = await import('./index.ts');
   const { appendEvent } = await import('../core/append.ts');
   const { getTranscript } = await import('../core/events.ts');
@@ -16,17 +18,22 @@ test('compatible Responses opens signatures and journals the actual capability u
   const { mainThreadId: threadId, workspaceId } = stand;
   const file = await ingestFile({ workspaceId, body: 'file content only on this turn', contentType: 'text/plain', originalFilename: 'test.txt', scope: 'web' });
   const calls = [
+    ['send_message', { text: 'Hello' }],
+    ['describe', { name: 'send_message' }], // already in tools
+    ['describe', { name: 'projects' }], // node
+    ['describe', { name: 'end_thread' }], // outside the grant
     ['describe', { name: 'projects_list' }],
-    ['call', { name: 'projects_list' }],
-    ['call', { name: 'view_file', input: { file: file.id } }],
-    ['call', { name: 'end_thread' }], // outside the grant
-    ['call', { name: 'run_program' }], // an action is not a capability
-    ['call', { input: {} }], // malformed envelope
+    ['projects_list', {}],
+    ['describe', { name: 'projects_list' }], // duplicate
+    ['describe', { name: 'projects_get' }],
+    ['view_file', { file: file.id }],
+    ['end_thread', {}],
+    ['call', { name: 'do_nothing' }], // removed envelope cannot end a turn
     ['do_nothing', {}],
-    ['call', { name: 'projects_list' }],
+    ['describe', { name: 'projects_list' }], // reopen after a fresh wake
+    ['projects_list', {}],
+    ['run_program', { code: 'return await call("projects_list", {})' }],
     ['do_nothing', {}],
-    ['call', { name: 'do_nothing' }], // the end of a turn reached through call
-    ['call', { name: 'do_nothing', input: null }],
   ] as const;
   const requests: ResponseCreateParamsNonStreaming[] = [];
   const run = createCoordinatorRun({ threadId, workspaceId }, {
@@ -52,49 +59,59 @@ test('compatible Responses opens signatures and journals the actual capability u
   }
   await wake();
   await wake();
-  await wake();
-  await wake();
   assert.equal(requests.length, calls.length);
   const head = requests[0]!;
-  assert.deepEqual(head.tools?.map(tool => 'name' in tool && tool.name), ['describe', 'call', 'run_program', 'do_nothing']);
-  assert.match(head.instructions!, /through `call` by its full name/);
-  for (const request of requests) {
-    assert.deepEqual(request.tools, head.tools);
+  const names = (i: number) => requests[i]!.tools!.map(tool => {
+    assert.equal(tool.type, 'function');
+    return tool.name;
+  });
+  const initial = names(0);
+  assert.deepEqual(initial, [
+    'describe', 'run_program', 'export_file', 'import_file', 'view_file', 'send_message',
+    'spawn_agent', 'send_to_thread', 'finish_thread', 'cancel_thread', 'fetch_thread_file', 'get_event', 'do_nothing',
+  ]);
+  const send = head.tools!.find(tool => tool.type === 'function' && tool.name === 'send_message');
+  assert.ok(send?.type === 'function');
+  assert.deepEqual(Object.keys(send.parameters!.properties as object), ['text', 'files']);
+  assert.match(send.description!, /at least one of: text, files/);
+  assert.match(head.instructions!, /Call available functions directly/);
+  assert.doesNotMatch(head.instructions!, /through `call` by its full name/);
+  for (const [i, request] of requests.entries()) {
+    const expected: string[] = [...initial];
+    if ((i >= 5 && i <= 11) || i >= 13) expected.push('projects_list');
+    if (i >= 8 && i <= 11) expected.push('projects_get');
+    assert.deepEqual(names(i), expected, 'request ' + i);
     assert.equal(request.previous_response_id, undefined);
     assert.equal(request.prompt_cache_key, undefined);
     assert.equal(request.prompt_cache_options, undefined);
     assert.ok(Array.isArray(request.input) && request.input.every(item => item.type !== 'additional_tools'));
   }
-  assert.match(output(1), /Match a conversation to a project/); // guide precedes the signature
-  assert.match(output(1), /projects_list\(input:.*Project/s);
-  assert.deepEqual(output(8), output(2)); // call again on the second turn
-  assert.match(output(3), /file content only on this turn/);
-  assert.equal(JSON.parse(output(4)).kind, 'unknown_capability');
-  assert.equal(JSON.parse(output(5)).kind, 'invalid_input');
-  assert.match(JSON.parse(output(5)).message, /run_program directly/);
-  assert.equal(JSON.parse(output(6)).kind, 'invalid_input');
-  const nextInput = JSON.stringify(requests[7]!.input);
-  assert.doesNotMatch(nextInput, /file content only on this turn/);
-  assert.match(nextInput, /most recently worked on/);
-  assert.match(nextInput, /type Project =/);
-  assert.match(nextInput, /projects_list\(input:/);
+  const get = requests[8]!.tools!.at(-1);
+  assert.ok(get?.type === 'function');
+  assert.deepEqual(get.parameters!.required, ['project']);
+  assert.match(output(3), /Match a conversation to a project/);
+  assert.equal(JSON.parse(output(4)).kind, 'not_found');
+  assert.match(output(5), /type Project =/);
+  assert.match(output(9), /file content only on this turn/);
+  assert.equal(JSON.parse(output(10)).kind, 'unknown_capability');
+  assert.equal(JSON.parse(output(11)).kind, 'unknown_capability');
+  const nextInput = JSON.stringify(requests[12]!.input);
+  assert.doesNotMatch(nextInput, /file content only on this turn|projects_list\(input:|type Project =/);
+  assert.match(nextInput, /projects_list/);
+  assert.match(output(13), /Match a conversation to a project/); // fresh parent guide
+  assert.equal(output(14), output(6));
+  assert.equal(output(15), output(6)); // programs still have their own call(name, input)
   const events = await getTranscript(threadId, { last: 100 });
   const trace = events.filter(event => event.type.startsWith('tool.call.'));
   const entries = (id: string) => trace.filter(event => event.payload.callId === id);
-  assert.deepEqual(entries('c1').map(event => [event.type, event.payload.functionName]), [
+  assert.equal(events.filter(event => event.type === 'agent.message').length, 1);
+  assert.deepEqual(entries('c0')[0]!.payload.input, { text: 'Hello' });
+  assert.deepEqual(entries('c5').map(event => [event.type, event.payload.functionName]), [
     ['tool.call.started', 'projects_list'], ['tool.call.completed', 'projects_list'],
   ]);
-  assert.deepEqual(entries('c1')[0]!.payload.input, {});
-  assert.deepEqual(JSON.parse(output(2)), entries('c1')[1]!.payload.value);
-  assert.deepEqual(entries('c2')[0]!.payload.input, { file: file.id });
-  assert.doesNotMatch(JSON.stringify(entries('c2')[1]!.payload), /file content only/);
-  for (const [id, name] of [['c3', 'end_thread'], ['c4', 'call'], ['c5', 'call']]) {
-    assert.deepEqual(entries(id).map(event => [event.type, event.payload.functionName]), [
-      ['tool.call.started', name], ['tool.call.failed', name],
-    ]);
-  }
-  // do_nothing through call ends the turn at once: one request a wake, no
-  // capability call journaled, no failed turn.
-  assert.deepEqual([...entries('c9'), ...entries('c10')], []);
+  assert.deepEqual(JSON.parse(output(6)), entries('c5')[1]!.payload.value);
+  assert.deepEqual(entries('c8')[0]!.payload.input, { file: file.id });
+  assert.doesNotMatch(JSON.stringify(entries('c8')[1]!.payload), /file content only on this turn/);
+  assert.deepEqual([...entries('c11'), ...entries('c15')], []);
   assert.deepEqual(events.filter(event => event.type === 'system.exception'), []);
 });

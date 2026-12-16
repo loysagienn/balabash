@@ -147,8 +147,10 @@ each run owns a thread — its context and its visibility boundary.**
   remote agent's thread holds no run at all: its row is its whole state.
 - **Agents are declarations.** An agent module declares its SDK, prompt, tools and spawn
   rights; the platform supplies the session lifecycle, event-to-message rendering, live
-  tool delivery and thread completion. The secretary opens catalog capabilities through its configured API. On a stateless
-  compatible Responses gateway it reads the signature with `describe` and uses `call`.
+  tool delivery and thread completion. The secretary opens catalog capabilities through
+  its configured API. On a stateless compatible Responses gateway, each turn starts with
+  all granted root capabilities as direct functions. Describing a nested capability adds
+  its function to the next request's `tools` and keeps it there for the rest of the turn.
   Codex and Claude receive their catalogs over MCP.
   A Claude Code mod opens deferred capabilities through describe. The event journal records agent calls; calls made inside a program are not recorded. A `run_program` call carries the code, the outcome and the console output of its run; scheduled programs keep the same in their run history. Prompts
   are assembled from a world library — one file per fact, every prompt imports instead of
