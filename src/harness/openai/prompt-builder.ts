@@ -112,12 +112,11 @@ export function buildTurnPrompt({
   statusText,
   ...head
 }: BuildTurnPromptOptions): TurnPrompt | null {
-  // Without an explicit prompt cache there is nothing to freeze: the
-  // transcript is rebuilt from the log every turn — the model's view is a
-  // pure function of the log, and the server's automatic prefix cache still
-  // serves the heavy, byte-identical head (instructions + tools) for free.
+  // Rebuild from the log on each stateless turn. Only the first request
+  // starts with the same tool list across turns with an unchanged grant.
+  // Later requests also carry the capabilities opened during this turn.
   if (getLlmBackend().promptCache !== 'explicit') {
-    const { text } = buildTranscript(events, { ...transcriptOptions(), includeSignatures: true });
+    const { text } = buildTranscript(events, transcriptOptions());
 
     return text ? toPrompt([text], statusText, threadId) : null;
   }

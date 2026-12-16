@@ -1,7 +1,7 @@
 // The catalog view for a port that assembles the model's context.
-import { catalogContext, catalogInstructions, grantKey, grantedCapabilities, guideForLeaf, portActions, sampleOpenings, vertexLine } from './catalog-context.ts';
+import { catalogContext, catalogInstructions, grantKey, grantedCapabilities, guideForLeaf, sampleOpenings, vertexLine } from './catalog-context.ts';
 import {
-  ACTION_NAMES, FileRef, portSchema, grantedVertex, ruleText, toCapabilityError, returnTypeText,
+  FileRef, PORT_ACTION_NAMES, portSchema, grantedChildren, grantedVertex, ruleText, toCapabilityError, returnTypeText,
   type DescribeValue, type Catalog, type CatalogAction, type CatalogCapability, type FileRefValue, type Grant, type JsonValue,
 } from '../catalog/index.ts';
 import type { AgentPassport } from '../core/contract.ts';
@@ -30,11 +30,20 @@ function definition(tree: Catalog, entry: CatalogAction | CatalogCapability): Fu
   };
 }
 
-export async function createCatalogPort(agent: AgentPassport, workspaceId: string, threadId: string, opening: 'function' | 'signature') {
-  const actions = opening === 'signature' ? ACTION_NAMES : portActions;
-  const { grant, connections } = await catalogContext(agent, workspaceId, threadId, actions);
+export async function createCatalogPort(agent: AgentPassport, workspaceId: string, threadId: string, opening: 'function' | 'root-functions') {
+  const { grant, connections } = await catalogContext(agent, workspaceId, threadId);
   const tree = grant.catalog;
-  const tools = actions.map(name => definition(tree, tree.actions.get(name)!));
+  const tools = PORT_ACTION_NAMES.map(name => definition(tree, tree.actions.get(name)!));
+  const rootsReady = opening === 'root-functions';
+  if (rootsReady) {
+    for (const child of grantedChildren(grant, tree.root)) {
+      if (child.kind !== 'capability') continue;
+      // These functions can be used without a describe result carrying their field rules.
+      const tool = definition(tree, child);
+      tool.description = [tool.description, ...child.inputRules.map(ruleText)].join('\n');
+      tools.push(tool);
+    }
+  }
 
   function renderOpening(opened: DescribeValue, seenNodes: Set<string>): CatalogResult {
     const accounts = opened.accounts.length ? ['Accounts: ' + JSON.stringify(opened.accounts)] : [];
@@ -46,12 +55,10 @@ export async function createCatalogPort(agent: AgentPassport, workspaceId: strin
     const vertex = grantedVertex(grant, opened.name);
     if (vertex?.kind !== 'capability') throw new Error('Missing described capability');
     const guide = guideForLeaf(grant, vertex.parent, seenNodes);
-    if (opening === 'signature') {
-      return { kind: 'catalog', text: [...guide, opened.description, opened.signature, ...opened.types, ...accounts].join('\n') };
-    }
     const text = [
       ...guide, 'Returns: ' + returnTypeText(vertex), ...vertex.inputRules.map(ruleText), ...opened.types, ...accounts,
     ].join('\n');
+    if (rootsReady && vertex.parent === tree.root) return { kind: 'catalog', text };
     return { kind: 'catalog', text, definition: definition(tree, vertex) };
   }
 
@@ -84,9 +91,12 @@ export async function createCatalogPort(agent: AgentPassport, workspaceId: strin
     return Array.from(grantedCapabilities(grant), vertex => definition(tree, vertex));
   }
 
-  const instructions = catalogInstructions(grant,
-    opening === 'signature' ? 'Use the signature in the transcript. If it is missing or truncated, describe the capability again.' :
-    'Use describe to add a capability to the available functions. If its name appears only in the transcript, describe it again. Call the function by its catalog name.');
+  const rule = rootsReady
+    ? 'Call available functions directly by name. Root capabilities already have their input schemas loaded. ' +
+      'Use describe with a capability’s full name to load its schema for the rest of this turn. ' +
+      'If you already have its signature, you can call it directly. Use call(name, input) only inside run_program.'
+    : 'Use describe to add a capability to the available functions. If its name appears only in the transcript, describe it again. Call the function by its catalog name.';
+  const instructions = catalogInstructions(grant, rule);
   return { instructions, tools, capabilityDefinitions, dispatch, grantKey: grantKey(grant),
     sampleOpenings: () => sampleOpenings(grant, connections, opened => renderOpening(opened, new Set())),
   };

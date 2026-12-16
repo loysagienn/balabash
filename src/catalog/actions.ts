@@ -1,18 +1,17 @@
-// The actions: what an agent works with the tree by. They are given by a
-// port and are not vertices of the tree; their names are reserved — no full
-// name of a vertex may coincide with one. Here are their signatures and
-// texts; `describe` and `call` are carried out by describe.ts and invoke.ts,
-// `run_program` by the runner of programs.
+// Ports expose describe and run_program with JSON schemas. Programs have
+// their own positional call(name, input) helper. Reserve its name for
+// catalog guides and grants, without advertising it as a tool.
 
 import { z } from 'zod';
-import { Account, JsonObject, JsonValue } from './types.ts';
+import { Account, JsonValue } from './types.ts';
 
-export const ACTION_NAMES = ['describe', 'call', 'run_program'] as const;
-
+export const PORT_ACTION_NAMES = ['describe', 'run_program'] as const;
+export const ACTION_NAMES = [...PORT_ACTION_NAMES, 'call'] as const;
+export type PortActionName = (typeof PORT_ACTION_NAMES)[number];
 export type ActionName = (typeof ACTION_NAMES)[number];
 
 export type ActionDefinition = {
-  name: ActionName;
+  name: PortActionName;
   description: string;
   input: z.ZodObject;
   output: z.ZodType;
@@ -49,7 +48,7 @@ export type DescribeValue = z.infer<typeof describeOutput>;
 
 export const MAX_RUN_PROGRAM_SECONDS = 600;
 
-export const ACTIONS: Record<ActionName, ActionDefinition> = {
+export const ACTIONS: Record<PortActionName, ActionDefinition> = {
   describe: {
     name: 'describe',
     description:
@@ -58,16 +57,6 @@ export const ACTIONS: Record<ActionName, ActionDefinition> = {
       name: z.string().describe('Full name of a node or a capability.').optional(),
     }),
     output: describeOutput,
-  },
-  call: {
-    name: 'call',
-    description:
-      'Call a capability by its full name. The input and the returned value follow the signature `describe` shows.',
-    input: z.strictObject({
-      name: z.string().describe('Full name of the capability.'),
-      input: JsonObject.describe("Form set by the capability's signature.").optional(),
-    }),
-    output: JsonValue,
   },
   run_program: {
     name: 'run_program',
@@ -80,7 +69,3 @@ export const ACTIONS: Record<ActionName, ActionDefinition> = {
     output: JsonValue,
   },
 };
-
-export function isActionName(name: string): name is ActionName {
-  return (ACTION_NAMES as readonly string[]).includes(name);
-}

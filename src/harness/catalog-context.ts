@@ -1,15 +1,13 @@
 import { agentGrantPolicy, isRemoteAgent, startable } from '../capabilities/agent-catalog.ts';
-import { computeGrant, describe, grantedChildren, grantedGuide, type ActionName, type CatalogNode, type ConnectionsPort, type DescribeValue, type Grant } from '../catalog/index.ts';
+import { computeGrant, describe, grantedChildren, grantedGuide, PORT_ACTION_NAMES, type CatalogNode, type ConnectionsPort, type DescribeValue, type Grant } from '../catalog/index.ts';
 import type { AgentPassport } from '../core/contract.ts';
 import { catalog } from '../tree/index.ts';
 import { connectionsPort } from '../tree/services.ts';
 
-export const portActions = ['describe', 'run_program'] as const;
-
-export async function catalogContext(agent: AgentPassport, workspaceId: string, threadId: string, actions: readonly ActionName[] = portActions) {
+export async function catalogContext(agent: AgentPassport, workspaceId: string, threadId: string) {
   const connections = connectionsPort();
   const caller = { workspaceId, threadId, agentName: agent.name };
-  const grant = await computeGrant(catalog(workspaceId), agentGrantPolicy(agent, actions), { caller, connections });
+  const grant = await computeGrant(catalog(workspaceId), agentGrantPolicy(agent, PORT_ACTION_NAMES), { caller, connections });
   return { grant, connections };
 }
 

@@ -6,6 +6,7 @@ import { describe, it } from 'node:test';
 import { z } from 'zod';
 import { CatalogBuildError, accountConnectionOf, buildCatalog } from './catalog.ts';
 import { capability, node, type Connection, type OAuthSettings, type RootDefinition, type Vertex } from './definition.ts';
+import { typeDefinitionText } from './signature.ts';
 import { testCatalog, testRoot } from './test-tree.ts';
 import { FileRef, JsonObject, JsonValue, namedType } from './types.ts';
 
@@ -105,7 +106,6 @@ describe('the build of the catalog', () => {
       'CapabilityError',
       'FileId',
       'FileRef',
-      'JsonObject',
       'JsonValue',
       'TestNote',
       'WorkspacePath',
@@ -139,6 +139,10 @@ describe('the build of the catalog', () => {
       options: { description: 'Form set by the agent.', $ref: '#/types/JsonObject' },
     });
     assert.deepEqual(ping.types, ['JsonObject', 'JsonValue']);
+    assert.equal(
+      typeDefinitionText(built.types.get('JsonObject')!),
+      "/** A JSON object carried verbatim in another system's format; the field that uses it names what sets its form. */\ntype JsonObject = { [key: string]: JsonValue };",
+    );
     assert.deepEqual(built.types.get('JsonObject')?.schema, {
       type: 'object',
       additionalProperties: { $ref: '#/types/JsonValue' },
