@@ -19,7 +19,7 @@ import { createClaudeSession } from '../harness/claude-sdk/sdk-session.ts';
 import { createCodexSession } from '../harness/codex-sdk/sdk-session.ts';
 import type { RoutedRun } from '../runtime/router.ts';
 import { getAgent, isRemoteAgent } from './agent-catalog.ts';
-import { createSessionRun, withSpawnFiles } from './session-run.ts';
+import { createSessionRun, isUnattended, withSpawnFiles } from './session-run.ts';
 
 const AGENT_STATE_ROOT = path.resolve('data', 'agent-state');
 
@@ -83,6 +83,7 @@ export async function spawnAgentRun(thread: Thread, startedEvent: Event, resume?
 
   const ctx: RunContext = {
     headless: thread.headless,
+    unattended: isUnattended(thread.headless, startedEvent.actor),
     parentThreadId: thread.parentId,
     threadId,
     workspaceId,

@@ -28,6 +28,11 @@ import { DEFAULT_EFFORT } from '../default-effort.ts';
 // default there), and no browser tab on publish.
 const ARTIFACTS_ENV: Record<string, string> = { CLAUDE_CODE_ARTIFACT: '1', CLAUDE_CODE_ARTIFACT_AUTO_OPEN: '0' };
 
+// Claude Code's switch for its reminder of a silent session ("The user hasn't
+// heard from you in a while…", the `silent_turn_reminder` attachment): off in
+// a session nobody watches, where the words it asks for reach no one.
+const UNATTENDED_ENV: Record<string, string> = { CLAUDE_CODE_SILENT_TURN_REMINDER: '0' };
+
 // Native Claude Code tools withheld from full-preset sessions (the agents'
 // context composition, project library claude-prompt-composition.md): the
 // Workflow orchestrator (Balabash has the thread tree), claude.ai routines
@@ -92,6 +97,19 @@ function withEffort(message: SDKMessage, effort: NonNullable<SdkSessionOptions['
   return { ...message, effort };
 }
 
+// What a session adds to the environment of its CLI process, over the app's
+// own: the CLI's switches the options ask for, the caller's variables, and the
+// two switches every session carries.
+export function sessionEnv(options: Pick<SdkSessionOptions, 'artifacts' | 'unattended' | 'env'>): Record<string, string> {
+  return {
+    ...(options.artifacts ? ARTIFACTS_ENV : {}),
+    ...(options.unattended ? UNATTENDED_ENV : {}),
+    ...options.env,
+    ENABLE_TOOL_SEARCH: 'true',
+    ENABLE_CLAUDEAI_MCP_SERVERS: 'false',
+  };
+}
+
 export function createClaudeSession(options: SdkSessionOptions, deps: SdkSessionDeps): AgentSdkSession {
   let closed = false;
   let session: ClaudeSession | null = null;
@@ -125,9 +143,8 @@ export function createClaudeSession(options: SdkSessionOptions, deps: SdkSession
     const created = startClaudeSession(options.initialMessage, {
       cwd: options.cwd ?? deps.cwd,
       // SDK `env` replaces the subprocess environment entirely, so merge the
-      // extra variables over the inherited app environment. Artifacts: the
-      // CLI's own switch; no browser opens on a server.
-      env: mergeEnv({ ...(options.artifacts ? ARTIFACTS_ENV : {}), ...options.env, ENABLE_TOOL_SEARCH: 'true', ENABLE_CLAUDEAI_MCP_SERVERS: 'false' }),
+      // extra variables over the inherited app environment.
+      env: mergeEnv(sessionEnv(options)),
       ...(options.model ? { model: options.model } : {}),
       // The continuation of a session the CLI persisted (a run resumed after
       // an app restart): same cwd, the transcript is found by its id.

@@ -146,6 +146,14 @@ function describeEvent(event: Event): string {
 }
 
 // ---------------------------------------------------------------------------
+// Whether anybody reads a thread while it works. Nobody does in a headless
+// thread — its words between tool calls reach no one — and in a thread the
+// program of a scheduled task started: it runs with nobody at the screen. A
+// thread the secretary starts on a scheduled note is an ordinary one.
+export function isUnattended(headless: boolean, startedBy: string): boolean {
+  return headless || startedBy === 'task';
+}
+
 export function createSessionRun(
   declaration: AgentDeclaration,
   prompt: string,
@@ -226,6 +234,7 @@ export function createSessionRun(
       ...(spec.preset ? { preset: spec.preset } : {}),
       ...(spec.artifacts ? { artifacts: true } : {}),
       ...(spec.imageGeneration ? { imageGeneration: true } : {}),
+      ...(ctx.unattended ? { unattended: true } : {}),
       ...(cwd ? { cwd } : {}),
       // Scripts run from the session reach the workspace database the same way
       // workspace command children do: via the WORKSPACE_DB env variable.

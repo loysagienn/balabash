@@ -12,8 +12,7 @@ export const REMOTE_AGENTS_NOTE =
   'approval of an action, a sign-in) need the user: relay them and never decide for the user — the user ' +
   'decides in the console or by the link. A headless child talks only to you. A user-facing child talks ' +
   'to the user in its thread. Every step of a headless remote thread reaches you as a ' +
-  'message, so that you see the work as it goes — most steps need no reply at all: ending your turn with ' +
-  'empty text sends nothing, and that silence is the right answer to a step; relay to the user only what ' +
+  'message, so that you see the work as it goes; relay to the user only what ' +
   'matters (a question of the agent, the end of a stage, a problem). A remote agent has no access to ' +
   'Balabash file storage: ' +
   'a file reaches it only as an attachment (attach it when spawning or sending to the thread — the files ' +

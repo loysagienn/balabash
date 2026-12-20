@@ -18,7 +18,7 @@ import assert from 'node:assert/strict';
 import { SESSION_RESUMED_IDLE_NOTE, SESSION_RESUMED_INTERRUPTED_NOTE } from '../../agents/world/index.ts';
 import type { AgentDeclaration, AgentSdkSession, Event, RunContext, RunResume, SdkSessionOptions, SdkTurn } from '../core/contract.ts';
 import { leaveReport, reportLeft } from '../core/thread-end.ts';
-import { createSessionRun } from './session-run.ts';
+import { createSessionRun, isUnattended } from './session-run.ts';
 
 const declaration = { name: 'probe', description: 'probe', sdk: 'claude', access: {}, modes: ['headless'], defaultMode: 'headless', session: { instructions: 'You are a probe.' } } satisfies AgentDeclaration;
 
@@ -82,6 +82,28 @@ describe('createSessionRun opening', () => {
     assert.equal(opened[0].initialMessage, 'Do the task');
     assert.equal(opened[0].resume, undefined);
     abort();
+  });
+
+  test('an unattended thread opens an unattended session, a watched one does not', async () => {
+    const unattended = probe();
+    const watched = probe();
+
+    (unattended.ctx as { unattended: boolean }).unattended = true;
+    createSessionRun(declaration, 'Do the task', unattended.ctx);
+    createSessionRun(declaration, 'Do the task', watched.ctx);
+    await tick();
+
+    assert.equal(unattended.opened[0].unattended, true);
+    assert.equal(watched.opened[0].unattended, undefined);
+    unattended.abort();
+    watched.abort();
+  });
+
+  test('nobody watches a headless thread or one a scheduled program started; a thread an agent started is watched', () => {
+    assert.equal(isUnattended(true, 'agent'), true);
+    assert.equal(isUnattended(false, 'task'), true);
+    assert.equal(isUnattended(false, 'agent'), false);
+    assert.equal(isUnattended(false, 'system'), false);
   });
 
   test('a resumed run whose turn was cut off opens the saved session at once with the cut-off note', async () => {

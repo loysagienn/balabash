@@ -376,6 +376,9 @@ export type AgentRun = {
 export type RunContext = {
   parentThreadId: string | null;
   headless: boolean; // mode of this thread, including a resumed one
+  // Nobody reads this thread while it works: a headless thread, or one the
+  // program of a scheduled task started.
+  unattended: boolean;
   threadId: string;
   workspaceId: string;
   signal: AbortSignal;
@@ -444,6 +447,13 @@ export type SdkSessionOptions = {
   // bundled imagegen skill. Off by default — the image_generator agent is the
   // one that draws; other sessions hand image work to it. Ignored by claude.
   imageGeneration?: boolean;
+  // Nobody reads this thread while it works: a headless thread reports to its
+  // operator with the text that ends a turn, and what it says between its tool
+  // calls reaches no one; a thread the program of a scheduled task started
+  // has nobody at the screen. The claude backend then switches off the CLI's
+  // reminder to say a few words when the session has been silent for a while.
+  // Ignored by codex, whose CLI has no such reminder.
+  unattended?: boolean;
   // Extra environment variables for the session process, merged over the app
   // process environment (e.g. WORKSPACE_DB — the workspace database path).
   env?: Record<string, string>;
