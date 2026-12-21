@@ -52,7 +52,7 @@ import {
   WORKBENCH_NOTE,
 } from './world/index.ts';
 
-const DESIGNER_MODEL = 'claude-opus-5-5';
+const DESIGNER_MODEL = 'claude-opus-5-6';
 
 // The verify loop's frame: a desktop artboard.
 const VIEWPORT = { width: 1440, height: 900 };

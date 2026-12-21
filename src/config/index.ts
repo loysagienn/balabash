@@ -128,7 +128,7 @@ export const config = {
 
   // Reasoning effort of the coordinator model where the backend takes one
   // (the Anthropic driver's output_config.effort). Default 'medium': the
-  // secretary routes and relays; Opus 5.5 defaults to medium itself, set
+  // secretary routes and relays; Opus 5.6 defaults to medium itself, set
   // explicitly so a model default drifting does not move the cache prefix.
   get coordinatorEffort(): EffortLevel {
     const raw = process.env.COORDINATOR_EFFORT?.trim().toLowerCase() || 'medium';

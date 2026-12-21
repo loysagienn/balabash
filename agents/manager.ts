@@ -35,7 +35,7 @@ export const agent = {
 
   session: {
     instructions: `${managerInstructions()}\n\n${IMAGE_GENERATOR_SUBAGENT_NOTE}`,
-    model: 'claude-opus-5-5',
+    model: 'claude-opus-5-6',
     preset: 'full',
     cwd: (workspaceId: string) => workspaceFilesDir(workspaceId),
   },

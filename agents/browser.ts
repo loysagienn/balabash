@@ -173,7 +173,7 @@ export const agent = {
   session: {
     instructions: `${BROWSER_OPERATOR_SYSTEM_PROMPT}\n\n${BLOCKED_PATH_NOTE}\n\n${INSTRUCTIONS}`,
     initialMessage: buildInitialMessage,
-    model: 'claude-opus-5-5',
+    model: 'claude-opus-5-6',
     preset: 'full',
     cwd: workspaceFilesDir,
     environment: createEnvironment,
