@@ -11,7 +11,7 @@ import type { BrowserContext } from 'playwright';
 import { BrowserAccessError, BrowserRequestError } from '../../src/browser-link/index.ts';
 import type { BrowserSession, ControlRefusal, ParkedBrowserSession, SessionEnd, WorkspaceBrowser } from '../../src/browser-link/index.ts';
 import type { JsonObject, SessionEnvironmentTool } from '../../src/core/contract.ts';
-import { chooseBrowser, createUserBrowser, currentTabOf } from './user-browser.ts';
+import { chooseBrowser, createUserBrowser, currentTabOf, sessionEndText } from './user-browser.ts';
 import type { UserBrowserLink } from './user-browser.ts';
 
 const browser = (id: string, name: string, ownerName: string, connected: boolean): WorkspaceBrowser => ({
@@ -578,5 +578,22 @@ describe('the listing of the kit’s tabs', () => {
 
     assert.deepEqual(currentTabOf(listing), { index: 1, count: 2 });
     assert.equal(currentTabOf('### Result\nNo open tabs. Navigate to a URL to create one.'), null);
+  });
+});
+
+describe('the text of a lost session', () => {
+  test('says when the link was lost and what the link knows of the cause; without a cause, what it usually is', () => {
+    const at = new Date('2026-12-15T12:24:31.000Z');
+
+    assert.equal(
+      sessionEndText('lost', WORK, 'The control link closed: the browser did not answer a ping within 25 s', at),
+      'The link to the browser "Work laptop" of Vera Sokolova was lost at 2026-12-15 12:24 UTC. ' +
+        'The control link closed: the browser did not answer a ping within 25 s. ' +
+        'The tabs of the session stay open there but belong to no session any more. Report this to the operator; user_browsers_list shows whether the ' +
+        'browser is connected again, and user_browser_connect then opens a new session with a blank tab.',
+    );
+    assert.match(sessionEndText('lost', WORK), /was lost: the Chrome was closed, went to sleep or lost the network\. The tabs of the session/);
+    // The cause is the link's matter: a stop and a withdrawal say what they said before.
+    assert.equal(sessionEndText('stopped', WORK, 'anything', at), sessionEndText('stopped', WORK));
   });
 });

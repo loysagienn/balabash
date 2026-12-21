@@ -159,7 +159,11 @@ export function chooseBrowser(candidates: WorkspaceBrowser[], wanted: Wanted | n
 }
 
 // What the browser tools answer once a session ended by somebody else's hand.
-export function sessionEndText(end: Exclude<SessionEnd, 'closed'>, browser: WorkspaceBrowser): string {
+// A lost link says when it was lost and what the link itself knows of the
+// cause (`detail`: which link closed and how — a ping left unanswered, a
+// new link in place of this one, a connection that broke); without it, what
+// the cause usually is.
+export function sessionEndText(end: Exclude<SessionEnd, 'closed'>, browser: WorkspaceBrowser, detail = '', at: Date | null = null): string {
   switch (end) {
     case 'stopped':
       return (
@@ -173,7 +177,8 @@ export function sessionEndText(end: Exclude<SessionEnd, 'closed'>, browser: Work
       );
     case 'lost':
       return (
-        `The link to the browser ${describe(browser)} was lost: the Chrome was closed, went to sleep or lost the network. ` +
+        `The link to the browser ${describe(browser)} was lost${at ? ` at ${at.toISOString().slice(0, 16).replace('T', ' ')} UTC` : ''}` +
+        `${detail ? `. ${detail.replace(/[.\s]+$/, '')}. ` : ': the Chrome was closed, went to sleep or lost the network. '}` +
         'The tabs of the session stay open there but belong to no session any more. Report this to the operator; user_browsers_list shows whether the ' +
         'browser is connected again, and user_browser_connect then opens a new session with a blank tab.'
       );
@@ -368,10 +373,10 @@ export function createUserBrowser(options: {
           tabTaken = true;
         }
       });
-      void session.ended.then(({ end }) => {
+      void session.ended.then(({ end, detail }) => {
         if (current === held) {
           current = null;
-          ended = end === 'closed' ? null : sessionEndText(end, browser);
+          ended = end === 'closed' ? null : sessionEndText(end, browser, detail, new Date());
         }
 
         void held.detach().catch(() => {});
@@ -441,10 +446,10 @@ export function createUserBrowser(options: {
 
     resting = { browser: held.browser, parked, order, front };
     void held.detach().catch(() => {});
-    void parked.ended.then(({ end }) => {
+    void parked.ended.then(({ end, detail }) => {
       if (resting?.parked === parked) {
         resting = null;
-        ended = end === 'closed' ? null : sessionEndText(end, held.browser);
+        ended = end === 'closed' ? null : sessionEndText(end, held.browser, detail, new Date());
       }
     });
   };
@@ -464,11 +469,11 @@ export function createUserBrowser(options: {
         session = await parked.resume({ clientName: options.clientName, label, about, tabIds: order });
       } catch (error) {
         // A session that did not come back is over, and the link says how.
-        const { end } = await parked.ended;
+        const { end, detail } = await parked.ended;
 
         if (resting?.parked === parked) {
           resting = null;
-          ended = sessionEndText(end === 'closed' ? 'lost' : end, browser);
+          ended = sessionEndText(end === 'closed' ? 'lost' : end, browser, detail, new Date());
         }
 
         throw new Error(ended ?? sessionEndText('lost', browser));
@@ -477,7 +482,7 @@ export function createUserBrowser(options: {
       resting = null;
 
       const held = await hold(browser, session).catch(error => {
-        ended = sessionEndText('lost', browser);
+        ended = sessionEndText('lost', browser, `The session came back, but the browser tools did not attach to it: ${error instanceof Error ? error.message : String(error)}`, new Date());
 
         throw error;
       });

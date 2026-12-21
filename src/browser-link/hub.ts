@@ -281,11 +281,13 @@ function refuse(socket: Duplex, status: string): void {
 }
 
 // The server's pings on a link; answers what stops them. A ping the other
-// side left unanswered until the next one ends the link.
-function keepAlive(socket: WebSocket, intervalMs: number): () => void {
+// side left unanswered until the next one ends the link; `silent` hears of it
+// first, so that the end of the link can say why.
+function keepAlive(socket: WebSocket, intervalMs: number, silent: () => void): () => void {
   let answered = true;
   const timer = setInterval(() => {
     if (!answered) {
+      silent();
       socket.terminate();
 
       return;
@@ -303,6 +305,17 @@ function keepAlive(socket: WebSocket, intervalMs: number): () => void {
   });
 
   return () => clearInterval(timer);
+}
+
+// Why a link closed when the server was not the one to end it: what the
+// close of the socket says. 1006 is no close frame at all — the connection
+// broke under the link.
+export function closeCause(code: number, said: string): string {
+  if (code === 1006) {
+    return 'the connection broke without a closing frame (code 1006): the network dropped, or the browser or its machine went away';
+  }
+
+  return `the browser closed it (code ${code}${said ? `, "${said}"` : ''})`;
 }
 
 // What the extension's close of a session link says.
@@ -356,6 +369,11 @@ export function createBrowserLinkHub(options: {
     { browser: ConnectedBrowser; socket: WebSocket; sessions: Set<OpenSession>; parked: Map<number, (outcome: Outcome) => void> }
   >();
   const tickets = new Map<string, { take(socket: WebSocket): void; timer: NodeJS.Timeout }>();
+  // Why the server itself ended a link — said before the socket closes, so
+  // that the sessions the link takes with it are told the cause, not only
+  // that the link is gone.
+  const causes = new WeakMap<WebSocket, string>();
+  const seconds = (ms: number) => `${Math.round(ms / 100) / 10} s`;
 
   const send = <E extends keyof ControlEvents>(socket: WebSocket, method: E | 'welcome', params?: ControlEvents[E] | WelcomeParams) => {
     if (socket.readyState === socket.OPEN) {
@@ -385,7 +403,9 @@ export function createBrowserLinkHub(options: {
 
   const wrapSession = (socket: WebSocket, control: SessionControl): OpenSession => {
     const requester = createRequester(socket, null);
-    const stopPings = keepAlive(socket, pingIntervalMs);
+    const stopPings = keepAlive(socket, pingIntervalMs, () =>
+      causes.set(socket, `the browser did not answer a ping on it within ${seconds(pingIntervalMs)}`),
+    );
     let markInitialized!: () => void;
     let failInitialized!: (error: Error) => void;
     const initialized = new Promise<void>((resolve, reject) => {
@@ -464,6 +484,7 @@ export function createBrowserLinkHub(options: {
       const frame = parseFrame(data);
 
       if (!frame) {
+        causes.set(socket, 'the server closed it: the browser sent a frame that is not JSON');
         socket.close(1003, 'Not a JSON frame');
 
         return;
@@ -482,7 +503,12 @@ export function createBrowserLinkHub(options: {
 
     socket.on('close', (code, reason) => {
       const said = reason.toString();
-      const outcome = ending ?? { end: endOfSession(code), detail: said || 'The session link closed' };
+      const end = endOfSession(code);
+      // A lost link says how it was lost; a stopped one — what the extension said.
+      const outcome = ending ?? {
+        end,
+        detail: end === 'lost' ? `The session link closed: ${causes.get(socket) ?? closeCause(code, said)}` : said || 'The session link closed',
+      };
 
       stopPings();
       requester.failAll(outcome.detail);
@@ -498,7 +524,9 @@ export function createBrowserLinkHub(options: {
 
   const acceptControl = (socket: WebSocket) => {
     const requester = createRequester(socket, REQUEST_TIMEOUT_MS);
-    const stopPings = keepAlive(socket, pingIntervalMs);
+    const stopPings = keepAlive(socket, pingIntervalMs, () =>
+      causes.set(socket, `the browser did not answer a ping within ${seconds(pingIntervalMs)}`),
+    );
     const sessions = new Set<OpenSession>();
     const parked = new Map<number, (outcome: Outcome) => void>();
     let browser: ConnectedBrowser | null = null;
@@ -511,7 +539,10 @@ export function createBrowserLinkHub(options: {
         clearTimeout(idle);
       }
 
-      idle = setTimeout(() => socket.terminate(), idleTimeoutMs);
+      idle = setTimeout(() => {
+        causes.set(socket, `the browser sent nothing for ${seconds(idleTimeoutMs)}`);
+        socket.terminate();
+      }, idleTimeoutMs);
     };
 
     const request = <M extends ControlMethod>(method: M, params: ControlRequests[M]['params'], timeoutMs?: number) =>
@@ -577,7 +608,7 @@ export function createBrowserLinkHub(options: {
       try {
         await request('session.park', { sessionId: id });
       } catch (error) {
-        session.close('lost');
+        session.close('lost', `The browser did not park the session: ${error instanceof Error ? error.message : String(error)}`);
 
         throw error;
       }
@@ -669,7 +700,12 @@ export function createBrowserLinkHub(options: {
       }
 
       // The same browser dialing again replaces its previous link.
-      connected.get(admission.browserId)?.socket.close(1000, 'Replaced by a new link');
+      const previous = connected.get(admission.browserId)?.socket;
+
+      if (previous) {
+        causes.set(previous, 'the browser dialed again, and its new link replaced this one');
+        previous.close(1000, 'Replaced by a new link');
+      }
 
       browser = {
         id: admission.browserId,
@@ -694,6 +730,7 @@ export function createBrowserLinkHub(options: {
       const frame = parseFrame(data);
 
       if (!frame) {
+        causes.set(socket, 'the server closed it: the browser sent a frame that is not JSON');
         socket.close(1003, 'Not a JSON frame');
 
         return;
@@ -738,7 +775,7 @@ export function createBrowserLinkHub(options: {
       }
     });
 
-    socket.on('close', (_code, reason) => {
+    socket.on('close', (code, reason) => {
       clearTimeout(helloTimer);
       stopPings();
 
@@ -746,16 +783,24 @@ export function createBrowserLinkHub(options: {
         clearTimeout(idle);
       }
 
-      requester.failAll(reason.toString() || 'The browser link closed');
+      const said = reason.toString();
+      // Why the link is gone, and with it every session it held.
+      const lost = `The control link closed: ${causes.get(socket) ?? closeCause(code, said)}`;
+
+      requester.failAll(said || 'The browser link closed');
+
+      if (browser) {
+        console.log(`[browser-link] browser ${browser.id}: ${lost}; sessions it ends: ${sessions.size} open, ${parked.size} parked`);
+      }
 
       // A session has no browser to speak to without its control link. One
       // the revocation already closed keeps its own reason.
       for (const session of sessions) {
-        session.close('lost');
+        session.close('lost', lost);
       }
 
       for (const end of [...parked.values()]) {
-        end({ end: 'lost', detail: SERVER_CLOSE.lost.detail });
+        end({ end: 'lost', detail: lost });
       }
 
       if (browser && connected.get(browser.id)?.socket === socket) {
@@ -840,6 +885,7 @@ export function createBrowserLinkHub(options: {
           end({ end: 'revoked', detail: SERVER_CLOSE.revoked.detail });
         }
 
+        causes.set(entry.socket, 'the browser was disconnected in the console');
         entry.socket.close(CLOSE_UNAUTHORIZED, 'Disconnected in the console');
         hub.onPresence?.(browserId, false);
       }
@@ -847,6 +893,7 @@ export function createBrowserLinkHub(options: {
 
     close() {
       for (const { socket } of connected.values()) {
+        causes.set(socket, 'the server is shutting down');
         socket.close(1001, 'Server is closing');
       }
 

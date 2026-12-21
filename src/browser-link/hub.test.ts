@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
 import type { AddressInfo } from 'node:net';
-import { createBrowserLinkHub } from './hub.ts';
+import { closeCause, createBrowserLinkHub } from './hub.ts';
 import type { Admission, BrowserLinkHub } from './hub.ts';
 import {
   CLOSE_SESSION_REVOKED,
@@ -392,6 +392,56 @@ describe('a session', () => {
     await link.closed;
   });
 
+  test('that was lost says which link closed and how: closed by the browser, replaced by a new link, silent, its own link gone', async () => {
+    // The browser closes the control link with words of its own.
+    let control = await connectTalking();
+    let opening = hub.browser('b1')!.openSession({ clientName: 'test', label: '' });
+
+    await openSessionLink(port, HOST, control.link);
+
+    let session = await opening;
+
+    control.link.close(1001, 'Going away');
+    assert.deepEqual(await session.ended, { end: 'lost', detail: 'The control link closed: the browser closed it (code 1001, "Going away")' });
+    await control.close();
+
+    // The browser dials again: the new link takes the place of the old one.
+    control = await connectTalking();
+    opening = hub.browser('b1')!.openSession({ clientName: 'test', label: '' });
+    await openSessionLink(port, HOST, control.link);
+    session = await opening;
+
+    const again = await connectTalking();
+
+    assert.deepEqual(await session.ended, { end: 'lost', detail: 'The control link closed: the browser dialed again, and its new link replaced this one' });
+    await control.close();
+    await again.close();
+
+    // The browser says nothing on its control link.
+    const silent = await connectKnown();
+
+    opening = hub.browser('b1')!.openSession({ clientName: 'test', label: '' });
+    await openSessionLink(port, HOST, silent);
+    session = await opening;
+    assert.deepEqual(await session.ended, { end: 'lost', detail: 'The control link closed: the browser sent nothing for 0.3 s' });
+    await silent.closed;
+
+    // The session link alone closes; the control link lives on.
+    control = await connectTalking();
+    opening = hub.browser('b1')!.openSession({ clientName: 'test', label: '' });
+
+    const link = await openSessionLink(port, HOST, control.link);
+
+    session = await opening;
+    link.close(1000, 'Pairing');
+    assert.deepEqual(await session.ended, { end: 'lost', detail: 'The session link closed: the browser closed it (code 1000, "Pairing")' });
+    assert.ok(hub.browser('b1'), 'the browser is still connected');
+    await control.close();
+
+    // No close frame at all: the connection broke under the link.
+    assert.match(closeCause(1006, ''), /^the connection broke without a closing frame \(code 1006\)/);
+  });
+
   test('hands an answer and the event sent right behind it to the server in that order', async () => {
     const control = await connectTalking();
     const opening = hub.browser('b1')!.openSession({ clientName: 'test', label: '' });
@@ -521,7 +571,7 @@ describe('a parked session', () => {
     parking.catch(() => {});
     control.link.send({ id: (await control.link.next()).id, error: 'This session is over' });
     await assert.rejects(parking, /This session is over/);
-    assert.equal((await session.ended).end, 'lost');
+    assert.deepEqual(await session.ended, { end: 'lost', detail: 'The browser did not park the session: This session is over' });
     await control.close();
   });
 
@@ -543,6 +593,7 @@ describe('a parked session', () => {
 
     await control.close();
     assert.equal((await lost.ended).end, 'lost');
+    assert.match((await lost.ended).detail, /^The control link closed: the browser closed it \(code \d+\)$/);
 
     control = await connectTalking();
 
