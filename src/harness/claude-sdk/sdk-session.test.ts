@@ -6,12 +6,18 @@ import { describe, it } from 'node:test';
 import { sessionEnv } from './sdk-session.ts';
 
 describe('sessionEnv', () => {
-  it('carries the two switches of every session and the caller’s variables, and nothing else by default', () => {
-    assert.deepEqual(sessionEnv({ env: { WORKSPACE_DB: '/db' } }), {
+  it('carries the auto-compact window, the two switches of every session and the caller’s variables, and nothing else by default', () => {
+    assert.deepEqual(sessionEnv({ env: { WORKSPACE_DB: '/db' } }, {}), {
+      CLAUDE_CODE_AUTO_COMPACT_WINDOW: '700000',
       WORKSPACE_DB: '/db',
       ENABLE_TOOL_SEARCH: 'true',
       ENABLE_CLAUDEAI_MCP_SERVERS: 'false',
     });
+  });
+
+  it('takes the auto-compact window of the installation when its environment names one', () => {
+    assert.equal(sessionEnv({}, { CLAUDE_CODE_AUTO_COMPACT_WINDOW: ' 500k ' }).CLAUDE_CODE_AUTO_COMPACT_WINDOW, '500k');
+    assert.equal(sessionEnv({}, { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '' }).CLAUDE_CODE_AUTO_COMPACT_WINDOW, '700000');
   });
 
   it('switches the reminder of a silent session off in an unattended session only', () => {

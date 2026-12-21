@@ -97,11 +97,26 @@ function withEffort(message: SDKMessage, effort: NonNullable<SdkSessionOptions['
   return { ...message, effort };
 }
 
+// Claude Code's variable for the context size a session compacts itself near
+// (the summary replaces the conversation about 33k tokens below it), and the
+// platform's value of it. Left alone, the CLI takes the size from Anthropic's
+// servers per model — 400k on the 1M-window models — and a compaction leaves
+// a few thousand tokens of a thread's working context. 700k keeps nearly
+// every thread whole (the largest in the journal reached 675k) and still
+// stops a session that runs away. The installation's own value of the
+// variable (`.env`) replaces this one.
+const AUTO_COMPACT_WINDOW_VAR = 'CLAUDE_CODE_AUTO_COMPACT_WINDOW';
+const AUTO_COMPACT_WINDOW = '700000';
+
 // What a session adds to the environment of its CLI process, over the app's
-// own: the CLI's switches the options ask for, the caller's variables, and the
-// two switches every session carries.
-export function sessionEnv(options: Pick<SdkSessionOptions, 'artifacts' | 'unattended' | 'env'>): Record<string, string> {
+// own: the auto-compact window, the CLI's switches the options ask for, the
+// caller's variables, and the two switches every session carries.
+export function sessionEnv(
+  options: Pick<SdkSessionOptions, 'artifacts' | 'unattended' | 'env'>,
+  appEnv: Record<string, string | undefined> = process.env,
+): Record<string, string> {
   return {
+    [AUTO_COMPACT_WINDOW_VAR]: appEnv[AUTO_COMPACT_WINDOW_VAR]?.trim() || AUTO_COMPACT_WINDOW,
     ...(options.artifacts ? ARTIFACTS_ENV : {}),
     ...(options.unattended ? UNATTENDED_ENV : {}),
     ...options.env,
