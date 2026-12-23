@@ -10,6 +10,7 @@ import { Prisma } from '../../prisma-generated/client.ts';
 import type { RemoteThreadModel } from '../../prisma-generated/models.ts';
 import { prisma } from '../db/client.ts';
 import { appendEventIn, logTransaction } from '../core/append.ts';
+import { readThreadSides } from '../core/events.ts';
 import type { AppendInput } from '../core/envelope.ts';
 import type { Event, JsonValue, NotificationLevel } from '../core/contract.ts';
 import { THREAD_DECIDE, THREAD_FINISH, THREAD_MESSAGE, THREAD_PAUSE, toEvent } from '../core/envelope.ts';
@@ -210,17 +211,13 @@ export async function listLiveRows(): Promise<RemoteRow[]> {
 export const INBOUND_ADDRESSED_TYPES = [THREAD_MESSAGE, THREAD_DECIDE, THREAD_FINISH, THREAD_PAUSE];
 
 export async function listInboundEvents(threadId: string, afterSeq: bigint, limit: number): Promise<Event[]> {
-  const rows = await prisma.event.findMany({
-    where: {
-      seq: { gt: afterSeq },
-      OR: [
-        { threadId, type: 'user.message' },
-        { targetThreadId: threadId, type: { in: INBOUND_ADDRESSED_TYPES } },
-      ],
-    },
-    orderBy: { seq: 'asc' },
-    take: limit,
-  });
+  const seq = { gt: afterSeq };
+  const rows = await readThreadSides(
+    threadId,
+    { authored: { seq, type: 'user.message' }, addressed: { seq, type: { in: INBOUND_ADDRESSED_TYPES } } },
+    'asc',
+    limit,
+  );
 
   return rows.map(toEvent);
 }

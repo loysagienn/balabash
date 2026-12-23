@@ -2,6 +2,8 @@
 // formula (§5.2): транскрипт(T) = events authored in T ∪ events addressed
 // to T, in global seq order.
 
+import { Prisma } from '../../prisma-generated/client.ts';
+import type { EventModel } from '../../prisma-generated/models.ts';
 import { prisma } from '../db/client.ts';
 import { createLiveHub, installLiveHub } from './live.ts';
 import type { Event } from './contract.ts';
@@ -63,12 +65,56 @@ export async function countThreadEvents(threadId: string, type: string, field: s
 }
 
 // Seconds since the last event was appended, by the database clock; null on
-// an empty log. The restart module's quiet-window buffer reads this.
+// an empty log. The restart module's quiet-window buffer reads this. The
+// last event is the one with the greatest seq — one step of the primary
+// key, whatever the size of the log.
 export async function getLogQuietSeconds(): Promise<number | null> {
   const rows = await prisma.$queryRaw<Array<{ quiet: number | null }>>`
-    SELECT EXTRACT(EPOCH FROM (now() - max(created_at)))::float8 AS quiet FROM events`;
+    SELECT EXTRACT(EPOCH FROM (now() - created_at))::float8 AS quiet FROM events ORDER BY seq DESC LIMIT 1`;
 
   return rows[0]?.quiet ?? null;
+}
+
+// What narrows one side of a thread's events: anything but the thread itself.
+type SideWhere = Omit<Prisma.EventWhereInput, 'threadId' | 'targetThreadId'>;
+
+// The events of a thread — the ones it authored and the ones addressed to
+// it — in seq order, at most `take` from the end `order` starts at. Each
+// side is read by its own index, (thread_id, seq) and (target_thread_id,
+// seq), and the two are merged here. Asked for both sides in one WHERE,
+// the database walks the whole log in seq order and drops every other
+// thread's event on the way — a read that slows down as the log grows.
+// A full page of the authored side bounds the addressed one: nothing past
+// its last event can make the page, so the second read stops there instead
+// of running through everything ever addressed to the thread.
+// The two reads share one snapshot of the log: an event appended between
+// them would otherwise show on one side with an older one of the other
+// side missing, and a reader that keeps a cursor would step over it.
+// Every read of both sides of a thread goes through here.
+export async function readThreadSides(
+  threadId: string,
+  sides: { authored: SideWhere; addressed: SideWhere },
+  order: 'asc' | 'desc',
+  take?: number,
+): Promise<EventModel[]> {
+  const page = { orderBy: { seq: order }, ...(take !== undefined ? { take } : {}) };
+  const [authored, addressed] = await prisma.$transaction(
+    async tx => {
+      const authored = await tx.event.findMany({ where: { ...sides.authored, threadId }, ...page });
+      const edge = take !== undefined && authored.length >= take ? authored.at(-1)?.seq : undefined;
+      const within = edge === undefined ? [] : [{ seq: order === 'asc' ? { lt: edge } : { gt: edge } }];
+      const addressed = await tx.event.findMany({ where: { AND: [sides.addressed, { targetThreadId: threadId }, ...within] }, ...page });
+
+      return [authored, addressed];
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+  );
+  const direction = order === 'asc' ? 1 : -1;
+  const merged = [...authored, ...addressed].sort((a, b) => (a.seq === b.seq ? 0 : a.seq < b.seq ? -direction : direction));
+  // An event that names the thread on both sides came from both reads.
+  const rows = merged.filter((row, index) => index === 0 || row.seq !== merged[index - 1]!.seq);
+
+  return take !== undefined ? rows.slice(0, take) : rows;
 }
 
 type TranscriptOptions = {
@@ -94,28 +140,20 @@ export async function getTranscript(
   { afterSeq, beforeSeq, limit, last }: TranscriptOptions = {},
 ): Promise<Event[]> {
   const where = {
-    OR: [{ threadId }, { targetThreadId: threadId }],
     NOT: { type: { startsWith: SESSION_EVENT_PREFIX } },
     ...(afterSeq !== undefined || beforeSeq !== undefined
       ? { seq: { ...(afterSeq !== undefined ? { gt: afterSeq } : {}), ...(beforeSeq !== undefined ? { lt: beforeSeq } : {}) } }
       : {}),
   };
+  const sides = { authored: where, addressed: where };
 
   if (last !== undefined) {
-    const rows = await prisma.event.findMany({
-      where,
-      orderBy: { seq: 'desc' },
-      take: last,
-    });
+    const rows = await readThreadSides(threadId, sides, 'desc', last);
 
     return rows.reverse().map(toEvent);
   }
 
-  const rows = await prisma.event.findMany({
-    where,
-    orderBy: { seq: 'asc' },
-    ...(limit !== undefined ? { take: limit } : {}),
-  });
+  const rows = await readThreadSides(threadId, sides, 'asc', limit);
 
   return rows.map(toEvent);
 }
@@ -142,16 +180,12 @@ export async function listThreadEvents(
   threadId: string,
   { beforeSeq, afterSeq, types, limit = 100 }: ListThreadEventsOptions = {},
 ): Promise<Event[]> {
-  const rows = await prisma.event.findMany({
-    where: {
-      OR: [{ threadId }, { targetThreadId: threadId }],
-      ...(types !== undefined ? { type: { in: types } } : {}),
-      ...(beforeSeq !== undefined ? { seq: { lt: beforeSeq } } : {}),
-      ...(afterSeq !== undefined ? { seq: { gt: afterSeq } } : {}),
-    },
-    orderBy: { seq: afterSeq !== undefined ? 'asc' : 'desc' },
-    take: limit,
-  });
+  const where = {
+    ...(types !== undefined ? { type: { in: types } } : {}),
+    ...(beforeSeq !== undefined ? { seq: { lt: beforeSeq } } : {}),
+    ...(afterSeq !== undefined ? { seq: { gt: afterSeq } } : {}),
+  };
+  const rows = await readThreadSides(threadId, { authored: where, addressed: where }, afterSeq !== undefined ? 'asc' : 'desc', limit);
 
   return rows.map(toEvent);
 }

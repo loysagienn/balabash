@@ -16,6 +16,7 @@ import { SYSTEM_EXCEPTION, SYSTEM_RESTART_COMPLETED, SYSTEM_RESTART_REQUESTED, t
 import { SESSION_VIEW_TYPES, foldSession } from '../projections/session.ts';
 import { startedModel } from '../projections/last-model.ts';
 import type { SessionView } from '../projections/session.ts';
+import { listThreadEvents } from '../core/events.ts';
 import { getLatestTerminalThread, getThread, listThreads } from '../core/threads.ts';
 import { readThreadWindow } from './thread-window.ts';
 import { listProjects, projectView } from '../projects/store.ts';
@@ -89,12 +90,9 @@ export async function readMainLastMessage(mainThreadId: string | null): Promise<
     return null;
   }
 
-  const row = await prisma.event.findFirst({
-    where: { OR: [{ threadId: mainThreadId }, { targetThreadId: mainThreadId }], type: { in: ['user.message', 'agent.message'] } },
-    orderBy: { seq: 'desc' },
-  });
+  const [message] = await listThreadEvents(mainThreadId, { types: ['user.message', 'agent.message'], limit: 1 });
 
-  return row ? toEvent(row) : null;
+  return message ?? null;
 }
 
 // The system's own events as the stream shows them to this workspace —
