@@ -51,10 +51,14 @@ function str(value: JsonValue | undefined): string | null {
   return typeof value === 'string' && value.trim() ? value : null;
 }
 
+// The first string of an input: a field that is one, or the first item of a
+// field that is a list of them (the queries of a search, the URLs of a read).
 function firstString(input: JsonObject): string | null {
   for (const value of Object.values(input)) {
-    if (typeof value === 'string' && value.trim()) {
-      return value;
+    const first = Array.isArray(value) ? value[0] : value;
+
+    if (typeof first === 'string' && first.trim()) {
+      return first;
     }
   }
 
@@ -262,7 +266,7 @@ const BRIDGE_ICONS: Record<string, IconName> = {
 export function bridgeAction(functionName: string, input: JsonValue): { label: ActionLabel; input: string } {
   const fields = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
   const arg = firstString(fields) ?? Object.values(fields).map(v => String(v)).join(', ');
-  const icon = BRIDGE_ICONS[functionName] ?? (functionName.startsWith('gmail_') ? 'inbox' : functionName.startsWith('notion_') ? 'file-text' : functionName.startsWith('web_perplexity_') ? 'search' : 'wrench');
+  const icon = BRIDGE_ICONS[functionName] ?? (functionName.startsWith('gmail_') ? 'inbox' : functionName.startsWith('notion_') ? 'file-text' : /^(web_)?perplexity_/.test(functionName) ? 'search' : 'wrench');
 
   return { label: { icon, tool: functionName, ...(arg ? { arg: clipLine(arg) } : {}) }, input: JSON.stringify(input, null, 2) };
 }

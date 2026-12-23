@@ -1,15 +1,15 @@
 // The connections of the tree over the stand's database: the node
 // `connections`, the connections port of the catalog over the app's
 // connections layer, and the first node that lives on a connection —
-// `web_perplexity`. Everything is called the way every caller reaches it:
+// `perplexity`. Everything is called the way every caller reaches it:
 // through a grant and the one path of a call (src/catalog).
 //
 // The tree of the test declares its own services next to the real nodes: an
 // account service with a manual OAuth client and an identity probe
 // (`mailbox`, several accounts), one the provider registers itself
 // (`notes`, a single account) and Perplexity over a server of the test. The
-// outside is local: an authorization server that renews tokens and an MCP
-// server that answers as Perplexity does. No consent page is walked — an
+// outside is local: an authorization server that renews tokens and an API
+// that answers as Perplexity's does. No consent page is walked — an
 // account becomes connected the way the callback leaves it, by its row.
 //
 // Run: npm test  (node:test, native type stripping — no build needed).
@@ -90,14 +90,15 @@ async function rowOf(service: string, account: string) {
 }
 
 // ---------------------------------------------------------------------------
-// The outside: an authorization server and Perplexity's MCP server
+// The outside: an authorization server and Perplexity's API
 
-const seen: { refreshes: string[]; mcp: Array<{ authorization: string | undefined; name: string; args: Value }> } = {
+const seen: { refreshes: string[]; api: Array<{ authorization: string | undefined; path: string; body: Value }> } = {
   refreshes: [],
-  mcp: [],
+  api: [],
 };
-// How the MCP server answers a tool: its result, or an HTTP status.
-let perplexity: (name: string, args: Value) => Value | number = () => 500;
+// How the API answers a request: a status with its body, or a bare status —
+// a refusal in the API's own form.
+let perplexity: (path: string, body: Value) => [number, Value] | number = () => 500;
 
 async function bodyOf(request: http.IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
@@ -156,35 +157,21 @@ async function serve(request: http.IncomingMessage, response: http.ServerRespons
       : json(response, 400, { error: 'invalid_grant', error_description: 'Token has been revoked' });
   }
 
-  if (pathname === '/mcp' && request.method === 'POST') {
-    const message = JSON.parse(await bodyOf(request)) as Value;
+  if ((pathname === '/search' || pathname === '/v1/context') && request.method === 'POST') {
+    const body = JSON.parse(await bodyOf(request)) as Value;
 
-    if (message.method === 'initialize') {
-      return json(response, 200, {
-        jsonrpc: '2.0',
-        id: message.id,
-        result: { protocolVersion: message.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'perplexity', version: '1' } },
-      });
-    }
+    seen.api.push({ authorization: request.headers.authorization, path: pathname, body });
 
-    if (message.method === 'tools/call') {
-      const { name, arguments: args } = message.params;
+    const answer = request.headers.authorization === 'Bearer key-1' ? perplexity(pathname, body) : 401;
+    const [status, value] =
+      typeof answer === 'number'
+        ? [answer, { error: answer === 401 ? { message: 'Invalid API key provided.', type: 'invalid_api_key', code: 401 } : { message: 'refused', type: 'server_error', code: answer } }]
+        : answer;
 
-      seen.mcp.push({ authorization: request.headers.authorization, name, args });
-
-      const answer = request.headers.authorization === 'Bearer key-1' ? perplexity(name, args) : 401;
-
-      return typeof answer === 'number'
-        ? json(response, answer, { error: 'refused' })
-        : json(response, 200, { jsonrpc: '2.0', id: message.id, result: answer });
-    }
-
-    response.writeHead(202).end();
-
-    return;
+    return json(response, status, value);
   }
 
-  response.writeHead(pathname === '/mcp' ? 405 : 404).end();
+  response.writeHead(404).end();
 }
 
 // ---------------------------------------------------------------------------
@@ -203,7 +190,7 @@ before(async () => {
 
   const { connections } = await import('./connections.ts');
   const { webNode } = await import('./web.ts');
-  const { perplexityNode } = await import('./web-perplexity.ts');
+  const { perplexityNode } = await import('./perplexity.ts');
   const services = await import('./services.ts');
   const token = () =>
     capability({
@@ -262,7 +249,8 @@ before(async () => {
         },
         children: [token()],
       }),
-      webNode(undefined, perplexityNode(`${origin}/mcp`)),
+      webNode(),
+      perplexityNode(origin),
     ],
   }).catalog;
   services.registerServices(catalog.root);
@@ -285,7 +273,7 @@ describe('connections: what can be connected', () => {
       installationServices: [
         {
           service: 'perplexity',
-          summary: 'Web search and web-grounded answers of Perplexity, on the API key of the installation.',
+          summary: 'Web search and reading of web pages by Perplexity, on the API key of the installation.',
           secretNames: ['PERPLEXITY_API_KEY'],
           status: 'secrets_missing',
           error: null,
@@ -297,7 +285,7 @@ describe('connections: what can be connected', () => {
 
     assert.equal(grant.vertices.has('connections'), true);
     assert.equal(grant.vertices.has('mailbox'), false);
-    assert.equal(grant.vertices.has('web_perplexity'), false);
+    assert.equal(grant.vertices.has('perplexity'), false);
     assert.equal(grant.vertices.has('web_get'), true);
   });
 
@@ -518,7 +506,7 @@ test('a refused dynamic client is discarded so the next sign-in registers it ane
   assert.match(link.url, /connect\/notes/);
 });
 
-describe('the secrets of the installation and web_perplexity', () => {
+describe('the secrets of the installation and perplexity', () => {
   test('the secrets are entered through a link; the node appears with them and acts with them', async () => {
     await refuses(invoke('connections_request_secret', { service: 'mailbox' }), 'not_found', /^There is no installation service "mailbox" that takes secrets\. Installation services: perplexity\.$/);
 
@@ -528,51 +516,137 @@ describe('the secrets of the installation and web_perplexity', () => {
     await secrets.provisionExternalServerSecrets(stand.workspaceId, requestIdOf(asked.url), { PERPLEXITY_API_KEY: 'key-1' });
 
     assert.equal((await invoke('connections_list')).installationServices[0].status, 'connected');
-    assert.equal((await grantNow()).vertices.has('web_perplexity_search'), true);
+    assert.equal((await grantNow()).vertices.has('perplexity_search'), true);
 
-    perplexity = name => ({
-      content: [{ type: 'text', text: `text of ${name}` }],
-      ...(name === 'perplexity_search' ? { structuredContent: { results: '1. A page\nhttps://a.test\nAn excerpt' } } : {}),
-    });
+    // A search: the results are data, a date the API leaves out is null, a
+    // date of a filter goes out the way the API takes it.
+    perplexity = () => [200, { id: 'r1', results: [{ title: 'A page', url: 'https://a.test', snippet: 'An excerpt', date: '2026-01-02' }] }];
 
-    assert.deepEqual(await invoke('web_perplexity_search', { query: 'kites', search_recency_filter: 'week' }), {
-      results: '1. A page\nhttps://a.test\nAn excerpt',
+    assert.deepEqual(await invoke('perplexity_search', { queries: ['kites'], recency: 'week', updatedAfter: '2026-01-31', country: 'de' }), {
+      results: [{ title: 'A page', url: 'https://a.test', excerpt: 'An excerpt', publishedDate: '2026-01-02', updatedDate: null }],
     });
-    assert.deepEqual(seen.mcp.at(-1), {
+    assert.deepEqual(seen.api.at(-1), {
       authorization: 'Bearer key-1',
-      name: 'perplexity_search',
-      args: { query: 'kites', max_results: 10, max_tokens_per_page: 1024, search_recency_filter: 'week', search_type: 'web' },
+      path: '/search',
+      body: {
+        query: 'kites',
+        max_results: 10,
+        max_tokens_per_page: 1024,
+        search_type: 'web',
+        country: 'DE',
+        search_recency_filter: 'week',
+        last_updated_after_filter: '01/31/2026',
+      },
     });
 
-    // A server that gives no structured content answers with its text.
-    const question = { messages: [{ role: 'user', content: 'Why is the sky blue?' }] };
+    // Several queries go out as a list, in one request.
+    await invoke('perplexity_search', { queries: ['kites', 'kite spots'], maxResults: 20, domains: ['a.test', '-b.test'], publishedBefore: '2026-02-01' });
+    assert.deepEqual(seen.api.at(-1)?.body, {
+      query: ['kites', 'kite spots'],
+      max_results: 20,
+      max_tokens_per_page: 1024,
+      search_type: 'web',
+      search_domain_filter: ['a.test', '-b.test'],
+      search_before_date_filter: '02/01/2026',
+    });
+    await refuses(invoke('perplexity_search', { queries: ['kites'], maxResults: 50 }), 'invalid_input', /maxResults/);
+    await refuses(invoke('perplexity_search', { queries: ['kites'], recency: 'week', publishedAfter: '2026-01-01' }), 'invalid_input', /at most one of: recency, publishedAfter/);
+    await refuses(invoke('perplexity_search', { queries: ['kites'], publishedAfter: '01/31/2026' }), 'invalid_input', /publishedAfter/);
 
-    assert.deepEqual(await invoke('web_perplexity_ask', question), { response: 'text of perplexity_ask' });
-    assert.deepEqual(await invoke('web_perplexity_research', question), { response: 'text of perplexity_research' });
-    assert.deepEqual(seen.mcp.at(-1)?.args, question);
-    await refuses(invoke('web_perplexity_search', { query: 'kites', max_results: 50 }), 'invalid_input', /max_results/);
+    // A read: one page per URL in the order asked; a page the site did not
+    // give has its status and no text, a long text is cut.
+    perplexity = () => [
+      200,
+      {
+        request_id: 'r2',
+        results: [
+          {
+            url: 'https://a.test',
+            markdown: 'x'.repeat(1200),
+            metadata: { source_url: 'https://a.test/', title: 'A page', published_date: '2026-01-02', fetched_at: '2026-01-03T00:00:00Z', origin: 'cached' },
+            status: { type: 'ok', status_code: 200 },
+          },
+          { url: 'https://b.test', status: { type: 'bot_challenge', status_code: 403 } },
+        ],
+        usage: { fetched_urls: 1 },
+      },
+    ];
+
+    assert.deepEqual(await invoke('perplexity_read', { urls: ['https://a.test', 'https://b.test'], maxCharsPerPage: 1000, live: true, inlineLinks: true }), {
+      pages: [
+        {
+          url: 'https://a.test',
+          status: 'ok',
+          httpStatus: 200,
+          finalUrl: 'https://a.test/',
+          title: 'A page',
+          publishedDate: '2026-01-02',
+          fetchedAt: '2026-01-03T00:00:00Z',
+          text: 'x'.repeat(1000),
+          truncated: true,
+        },
+        {
+          url: 'https://b.test',
+          status: 'bot_challenge',
+          httpStatus: 403,
+          finalUrl: null,
+          title: null,
+          publishedDate: null,
+          fetchedAt: null,
+          text: null,
+          truncated: false,
+        },
+      ],
+    });
+    assert.deepEqual(seen.api.at(-1), {
+      authorization: 'Bearer key-1',
+      path: '/v1/context',
+      body: { urls: ['https://a.test', 'https://b.test'], formats: ['markdown'], markdown: { inline_links: true }, max_age_seconds: 0, timeout_ms: 60000 },
+    });
+
+    // With a query the passages about it come back instead of the page.
+    perplexity = () => [200, { request_id: 'r3', results: [{ url: 'https://a.test', highlights: 'The wind', metadata: { source_url: 'https://a.test/' }, status: { type: 'ok', status_code: 200 } }] }];
+
+    const [passages] = (await invoke('perplexity_read', { urls: ['https://a.test'], query: 'wind', timeoutSeconds: 30 })).pages;
+
+    assert.deepEqual([passages.status, passages.text, passages.truncated], ['ok', 'The wind', false]);
+    assert.deepEqual(seen.api.at(-1)?.body, {
+      urls: ['https://a.test'],
+      formats: ['highlights'],
+      highlights: { query: 'wind', max_tokens_per_url: 10000 },
+      timeout_ms: 30000,
+    });
+    await refuses(invoke('perplexity_read', { urls: ['https://a.test'], query: 'wind', inlineLinks: true }), 'invalid_input', /at most one of: query, inlineLinks/);
+    await refuses(invoke('perplexity_read', { urls: [] }), 'invalid_input', /urls/);
   });
 
-  test('a refusal of the server, a refused key and a silent server are three different errors', async () => {
-    perplexity = () => ({ content: [{ type: 'text', text: 'Quota exhausted' }], isError: true });
-    await refuses(invoke('web_perplexity_reason', { messages: [] }), 'external_error', /^Perplexity refused the request: Quota exhausted$/);
+  test('a refusal of the API, a refused key and a silent API are different errors', async () => {
+    const search = () => invoke('perplexity_search', { queries: ['x'] });
 
-    perplexity = () => ({ content: [] });
-    await refuses(invoke('web_perplexity_search', { query: 'x' }), 'external_error', /^Perplexity answered `perplexity_search` with no text\.$/);
+    perplexity = () => [429, { error: { message: 'Rate limit exceeded, please try again later.', type: 'rate_limit_exceeded', code: 429 } }];
+    await refuses(search(), 'external_error', /^Perplexity refused the request \(HTTP 429\): Rate limit exceeded, please try again later\.$/);
+
+    // A request the API calls malformed is the caller's to change.
+    perplexity = () => [400, { error: { message: 'invalid country code', type: 'invalid_country_code', code: 400 } }];
+    await refuses(search(), 'invalid_input', /^Perplexity refused the request: invalid country code$/);
+
+    perplexity = () => [200, { id: 'r' }];
+    await refuses(search(), 'external_error', /^Perplexity answered without `results`\.$/);
+    await refuses(invoke('perplexity_read', { urls: ['https://a.test'] }), 'external_error', /^Perplexity answered without `results`\.$/);
 
     perplexity = () => 401;
-    await refuses(invoke('web_perplexity_search', { query: 'x' }), 'auth_required', /^Perplexity refused the API key of the installation \(HTTP 401\): the operator has to enter it again\.$/);
+    await refuses(search(), 'auth_required', /^Perplexity refused the API key of the installation \(HTTP 401\): the operator has to enter it again\.$/);
 
     perplexity = () => 403;
-    await refuses(invoke('web_perplexity_search', { query: 'x' }), 'external_error', /^Perplexity refused the request \(HTTP 403\)/);
+    await refuses(search(), 'external_error', /^Perplexity refused the request \(HTTP 403\)/);
 
     perplexity = () => 500;
-    await refuses(invoke('web_perplexity_search', { query: 'x' }), 'external_error', /^Perplexity refused the request \(HTTP 500\)/);
+    await refuses(search(), 'external_error', /^Perplexity refused the request \(HTTP 500\)/);
 
     const cancelled = AbortSignal.abort();
 
     await refuses(
-      invokeCapability(await grantNow(), 'web_perplexity_search', { query: 'x' }, { connections: port, signal: cancelled }),
+      invokeCapability(await grantNow(), 'perplexity_search', { queries: ['x'] }, { connections: port, signal: cancelled }),
       'unavailable',
       /^The call to Perplexity was cancelled/,
     );
@@ -586,20 +660,26 @@ describe('the secrets of the installation and web_perplexity', () => {
     };
     const refuse = async () => {
       perplexity = () => 401;
-      await refuses(invoke('web_perplexity_search', { query: 'x' }), 'auth_required', /refused the API key/);
+      await refuses(invoke('perplexity_search', { queries: ['x'] }), 'auth_required', /refused the API key/);
     };
 
     await refuse();
     assert.deepEqual(await state(), ['failed', 'Perplexity refused the API key (HTTP 401)']);
-    assert.equal((await grantNow()).vertices.has('web_perplexity_search'), true);
+    assert.equal((await grantNow()).vertices.has('perplexity_search'), true);
 
-    // A refusal of another kind says nothing about the key.
+    // A refusal of another kind says nothing about the key: a failed
+    // server, and an account without credit, which the API refuses with 401
+    // as well.
     perplexity = () => 500;
-    await refuses(invoke('web_perplexity_search', { query: 'x' }), 'external_error', /HTTP 500/);
+    await refuses(invoke('perplexity_search', { queries: ['x'] }), 'external_error', /HTTP 500/);
     assert.deepEqual((await state())[0], 'failed');
 
-    perplexity = () => ({ content: [{ type: 'text', text: 'An answer' }] });
-    assert.deepEqual(await invoke('web_perplexity_search', { query: 'x' }), { results: 'An answer' });
+    perplexity = () => [200, { id: 'r', results: [] }];
+    assert.deepEqual(await invoke('perplexity_search', { queries: ['x'] }), { results: [] });
+    assert.deepEqual(await state(), ['connected', null]);
+
+    perplexity = () => [401, { error: { message: 'You exceeded your current quota.', type: 'insufficient_quota', code: 401 } }];
+    await refuses(invoke('perplexity_search', { queries: ['x'] }), 'external_error', /^Perplexity refused the request \(HTTP 401\): You exceeded your current quota\.$/);
     assert.deepEqual(await state(), ['connected', null]);
 
     await refuse();
@@ -613,17 +693,17 @@ describe('the secrets of the installation and web_perplexity', () => {
 
   test('forgotten secrets disconnect the service for everyone: the node is cut, a call under an older grant is refused', async () => {
     const before = await grantNow();
-    const calls = seen.mcp.length;
+    const calls = seen.api.length;
 
     assert.deepEqual(await invoke('connections_forget_secret', { service: 'perplexity' }), { deleted: 1 });
     assert.equal((await invoke('connections_list')).installationServices[0].status, 'secrets_missing');
-    assert.equal((await grantNow()).vertices.has('web_perplexity'), false);
+    assert.equal((await grantNow()).vertices.has('perplexity'), false);
     await refuses(
-      invokeCapability(before, 'web_perplexity_search', { query: 'x' }, { connections: port }),
+      invokeCapability(before, 'perplexity_search', { queries: ['x'] }, { connections: port }),
       'auth_required',
       /^The installation secrets of "perplexity" are not entered \(PERPLEXITY_API_KEY\): the operator has to enter them\.$/,
     );
-    assert.equal(seen.mcp.length, calls);
+    assert.equal(seen.api.length, calls);
     await refuses(invoke('connections_forget_secret', { service: 'unknown-service' }), 'not_found', /^There is no installation service "unknown-service"/);
   });
 });

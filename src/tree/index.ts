@@ -21,8 +21,8 @@
 // - web.ts — the node `web` with `get` and `download`; web-request.ts — a
 //   GET to the public internet: the addresses it reaches, its redirects and
 //   its time;
-//   web-perplexity.ts — its node `perplexity`, an external MCP server on
-//   the installation's key; capabilities/mcp-client.ts handles MCP exchanges;
+// - perplexity.ts — the node `perplexity` with `search` and `read`, over the
+//   HTTP API of Perplexity on the installation's key;
 // - authored-nodes.ts — written installation nodes from data/nodes;
 // - discovered-node.ts — MCP tools as catalog leaves; configured-servers.ts,
 //   account-server.ts and connectors.ts supply the transport and discovery authority;
@@ -74,6 +74,7 @@ import { getEvent } from './events.ts';
 import { fileCapabilities } from './files.ts';
 import { gmail } from './gmail.ts';
 import { notionNode } from './notion.ts';
+import { perplexity } from './perplexity.ts';
 import { projects } from './projects.ts';
 import { setProgramHost } from '../schedule/programs.ts';
 import { schedule } from './schedule.ts';
@@ -158,6 +159,7 @@ export const root: RootDefinition = {
     schedule,
     workspace,
     web,
+    perplexity,
     gmail,
     drive,
     notionNode(),

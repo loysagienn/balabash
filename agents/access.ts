@@ -5,7 +5,7 @@ import type { AgentPassport, CatalogAccess } from '../src/core/contract.ts';
 
 export const accessProfiles: Readonly<Record<string, Omit<CatalogAccess, 'profile'>>> = {
   general: {
-    nodes: ['threads', 'drive', 'gmail', 'notion', 'web', 'web_perplexity', 'projects', 'schedule', 'workspace'],
+    nodes: ['threads', 'drive', 'gmail', 'notion', 'web', 'perplexity', 'projects', 'schedule', 'workspace'],
     addRoot: ['get_event', 'fetch_thread_file', 'get_file_url'],
   },
 };
@@ -21,7 +21,7 @@ export const coordinator: AgentPassport = {
   defaultMode: 'user',
   agents: ['architect', 'auth', 'browser', 'codex', 'designer', 'engineer', 'gardener', 'image_generator', 'manager', 'user_browser'],
   access: {
-    nodes: ['workspace', 'workspace_files', 'workspace_apps', 'threads', 'drive', 'gmail', 'web', 'web_perplexity', 'projects', 'schedule', 'system'],
+    nodes: ['workspace', 'workspace_files', 'workspace_apps', 'threads', 'drive', 'gmail', 'web', 'perplexity', 'projects', 'schedule', 'system'],
     addRoot: ['get_event', 'fetch_thread_file', 'export_file', 'import_file', 'view_file'],
     removeRoot: ['end_thread'],
   },

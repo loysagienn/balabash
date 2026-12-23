@@ -68,7 +68,8 @@ the user. A system arrives as an installation driver, not as repository code.
 - **Google Drive** — search across My Drive and shared drives, folder listing, Docs/Sheets/
   Slides as text, download into and upload from file storage, replace a file's content;
   the same Google OAuth client as Gmail.
-- **Perplexity** — search, ask, reason, deep research on the installation's key.
+- **Perplexity** — web search with page excerpts and reading pages by URL as text, on the
+  installation's key.
 - **Claude Code Artifacts** — the harness's Artifact tools, on for the designer agent: design
   canvases, design systems and decks published to claude.ai under the host's Claude login.
 - **Web** — fetch pages and download files into storage, with SSRF protection (DNS/IP

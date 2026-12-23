@@ -52,7 +52,7 @@ app's boot runs it.
 Gone without a replacement: `get_current_datetime` (the time is in the prompt;
 a program uses `new Date()`), the bundled Qase server config and its package,
 the `scheduler` agent, the `force` option of a restart. The repository's own
-Notion and Perplexity are built-in nodes now (`notion`, `web_perplexity`), not
+Notion and Perplexity are built-in nodes now (`notion`, `perplexity`), not
 server configs.
 
 ## The order of the move
@@ -346,7 +346,8 @@ project libraries the agents follow. Names not listed pass unchanged.
 | `run_script` | `workspace_run_command` |
 | `apps_list`, `apps_publish`, `apps_unpublish` | `workspace_apps_list`, `workspace_apps_publish`, `workspace_apps_unpublish` |
 | `http_get`, `storage_download_file` | `web_get`, `web_download` |
-| `perplexity_search`, `_ask`, `_reason`, `_research` | `web_perplexity_search`, `_ask`, `_reason`, `_research` |
+| `perplexity_search` | `perplexity_search`, with another input: `queries` is a list; `perplexity_read` reads pages by URL |
+| `perplexity_ask`, `_reason`, `_research` | gone: search with `perplexity_search` and read the pages |
 | `notion-search`, `notion-fetch`, `notion-create-pages`, `notion-update-page`, `notion-list-private-pages` | `notion_search`, `notion_fetch`, `notion_create_pages`, `notion_update_page`, `notion_list_private_pages` |
 | `request_authorization`, `request_oauth_client_credentials`, `request_external_server_credentials`, `forget_external_server_credentials`, `rename_connection`, `disconnect_connection` | `connections_authorize`, `connections_request_oauth_client`, `connections_request_secret`, `connections_forget_secret`, `connections_rename`, `connections_disconnect` |
 
