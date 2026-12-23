@@ -29,9 +29,18 @@ type TranscriptEvent = {
 
 type JsonObject = Record<string, unknown>;
 
+// The thread a transcript is built for, where an event reads differently in
+// its own thread: a request to finish addressed to the thread itself is
+// said in the words of their one owner (describeFinishRequest,
+// src/capabilities/thread-verbs.ts) — handed in, this file imports nothing.
+export type TranscriptReader = {
+  threadId: string;
+  finishRequest: (event: { actor: string; payload: JsonObject }) => string;
+};
+
 // Fields of one specific event type; null — the event stays out of the
 // transcript.
-type Renderer = (payload: JsonObject, event: TranscriptEvent) => JsonObject | null;
+type Renderer = (payload: JsonObject, event: TranscriptEvent, reader: TranscriptReader | undefined) => JsonObject | null;
 
 function asObject(value: unknown): JsonObject {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as JsonObject) : {};
@@ -379,15 +388,21 @@ const renderers: Record<string, Renderer> = {
       reason: payload.reason,
     }),
 
-  // The coordinator's own one-hop commands (finish_thread, and the user's
-  // from a surface): which child, and what was asked — so the model sees
-  // that the request is already out and waits for the child's completion
-  // instead of asking again.
-  'thread.finish': (payload, event) =>
-    omitNullish({
-      targetThreadId: event.targetThreadId,
-      reason: payload.reason,
-    }),
+  // The reader's own one-hop commands (finish_thread, and the user's from a
+  // surface): which child, and what was asked — so the model sees that the
+  // request is already out and waits for the child's completion instead of
+  // asking again. Addressed to the reader's own thread it is the request to
+  // wrap up, in the words every agent gets it in.
+  'thread.finish': (payload, event, reader) =>
+    reader && event.targetThreadId === reader.threadId
+      ? omitNullish({
+          request: reader.finishRequest({ actor: event.actor, payload }),
+          reason: payload.reason,
+        })
+      : omitNullish({
+          targetThreadId: event.targetThreadId,
+          reason: payload.reason,
+        }),
 
   'thread.pause': (_payload, event) =>
     omitNullish({
@@ -450,6 +465,16 @@ const renderers: Record<string, Renderer> = {
     return omitNullish({ slug, name, note, ...rest });
   },
 
+  // Every boot tells a thread run on turns that the app restarted: the event
+  // is the thread's wake, the status block says what goes on now.
+  'system.restarted': payload =>
+    omitNullish({
+      note: 'the Balabash app restarted; this thread goes on',
+      rolledBack: payload.rolledBack,
+      rollbackReason: payload.rollbackReason,
+      migrationsFailed: payload.migrationsFailed,
+    }),
+
   'system.restart.completed': payload =>
     omitNullish({
       requestSeq: payload.requestSeq,
@@ -470,7 +495,7 @@ type RenderedEvent = {
 // Builds the envelope and the event fields without truncation; null — the
 // event stays out of the transcript. Truncation is applied separately, once
 // the event's position among the included ones is known.
-function renderEvent(event: TranscriptEvent, self: string | undefined): RenderedEvent | null {
+function renderEvent(event: TranscriptEvent, { self, reader }: TranscriptOptions): RenderedEvent | null {
   const renderer = renderers[event.type];
   const envelope: JsonObject = {
     seq: Number(event.seq),
@@ -486,7 +511,7 @@ function renderEvent(event: TranscriptEvent, self: string | undefined): Rendered
   let fields: JsonObject | null;
 
   if (renderer) {
-    fields = renderer(asObject(event.payload), event);
+    fields = renderer(asObject(event.payload), event, reader);
   } else {
     // A type without a renderer (thread lifecycle of future children, domain
     // events of dynamic agents): the whole payload spills into the envelope.
@@ -583,11 +608,14 @@ export type TranscriptOptions = {
   // field, everyone else's name their author. Without one every agent's
   // event names its author.
   self?: string;
+  // The thread the transcript is built for; without one every event reads
+  // as it does from outside its thread.
+  reader?: TranscriptReader;
 };
 
 export function buildTranscript(events: TranscriptEvent[], options: TranscriptOptions = {}): Transcript {
   const charLimit = options.charLimit ?? TRANSCRIPT_CHAR_LIMIT;
-  const rendered = events.map(event => renderEvent(event, options.self)).filter(item => item !== null);
+  const rendered = events.map(event => renderEvent(event, options)).filter(item => item !== null);
 
   const lines = rendered.map((item, index) => ({
     at: item.at,

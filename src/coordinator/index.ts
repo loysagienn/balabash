@@ -5,7 +5,6 @@
 // threads at boot. Static, inside src/ — dynamic agents cannot replace it.
 
 import type { Thread } from '../core/contract.ts';
-import { getLastThreadEvent } from '../core/events.ts';
 import { listMainThreads, listThreads } from '../core/threads.ts';
 import { prisma } from '../db/client.ts';
 import { Prisma } from '../../prisma-generated/client.ts';
@@ -14,11 +13,9 @@ import { listProjects } from '../projects/store.ts';
 import type { ProjectModel } from '../projects/store.ts';
 import { getFailingConsumers } from '../core/consumers.ts';
 import { getPendingRestart } from '../runtime/restart.ts';
-import { createJournalWriter } from '../harness/session-journal.ts';
 import type { JournalWriter } from '../harness/session-journal.ts';
-import { createTurnRun } from '../harness/turn-run.ts';
+import { createTurnRun, settleLeftRunning } from '../harness/turn-run.ts';
 import type { TurnAgent, TurnRun, TurnRunDeps } from '../harness/turn-run.ts';
-import { sessionStateFrom } from '../projections/session.ts';
 import { coordinator } from '../../agents/access.ts';
 import { buildCoordinatorInstructions } from './instructions.ts';
 
@@ -116,28 +113,30 @@ export function buildStatusText(children: Thread[], projects: ProjectModel[], wo
 // installation's (src/config), read at every turn.
 export const secretary: TurnAgent = {
   passport: coordinator,
-  instructions: buildCoordinatorInstructions,
-  get model() {
-    return config.mainModel;
-  },
-  get fallbackModel() {
-    return config.mainFallbackModel;
-  },
-  get effort() {
-    return config.coordinatorEffort;
-  },
-  get transcript() {
-    return { charLimit: config.coordinatorTranscriptChars, maxTotalChars: 200_000, historyLimit: 400 };
-  },
-  limits: { maxIterations: 16, maxOutputTokens: 16_000 },
-  get keepaliveWindowMs() {
-    return config.coordinatorCacheKeepaliveWindowMs;
-  },
-  status: async ({ workspaceId, threadId }) => {
-    const children = await listThreads(workspaceId, { status: 'active', parentId: threadId });
-    const projects = await listProjects(workspaceId, { archived: false });
+  turns: {
+    instructions: buildCoordinatorInstructions,
+    get model() {
+      return config.mainModel;
+    },
+    get fallbackModel() {
+      return config.mainFallbackModel;
+    },
+    get effort() {
+      return config.coordinatorEffort;
+    },
+    get transcript() {
+      return { charLimit: config.coordinatorTranscriptChars, maxTotalChars: 200_000, historyLimit: 400 };
+    },
+    limits: { maxIterations: 16, maxOutputTokens: 16_000 },
+    get keepaliveWindowMs() {
+      return config.coordinatorCacheKeepaliveWindowMs;
+    },
+    status: async ({ workspaceId, threadId }) => {
+      const children = await listThreads(workspaceId, { status: 'active', parentId: threadId });
+      const projects = await listProjects(workspaceId, { archived: false });
 
-    return buildStatusText(children, projects, workspaceId, await readRemoteChildStates(children));
+      return buildStatusText(children, projects, workspaceId, await readRemoteChildStates(children));
+    },
   },
 };
 
@@ -151,25 +150,12 @@ export function createCoordinatorRun(thread: { threadId: string; workspaceId: st
 // coordinator rises lazily on the next routed event only, which after a
 // crash (the router's cursor already past the message that started the
 // turn) may be hours away. Settles each such thread to `wait` before the
-// router starts, so no run of this process has written anything yet.
-// Observational like the writes of a run: a failure is logged, the boot
-// goes on. Returns the number of threads settled.
+// router starts (settleLeftRunning). Returns the number of threads settled.
 export async function settleMainThreadStates(deps: { journal?: JournalWriter } = {}): Promise<number> {
-  const journal = deps.journal ?? createJournalWriter();
   let settled = 0;
 
   try {
-    for (const thread of await listMainThreads()) {
-      const last = await getLastThreadEvent(thread.id, 'session.state');
-
-      if (!last || sessionStateFrom(last.payload) !== 'run') {
-        continue;
-      }
-
-      if (await journal.write(thread.id, [{ type: 'session.state', payload: { state: 'wait' } }])) {
-        settled += 1;
-      }
-    }
+    settled = await settleLeftRunning(await listMainThreads(), deps);
   } catch (error) {
     console.error('[coordinator] settling the main threads failed:', error);
   }

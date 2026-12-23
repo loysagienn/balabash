@@ -32,10 +32,11 @@ import {
   SYSTEM_EXCEPTION,
   SYSTEM_RESTART_COMPLETED,
   SYSTEM_RESTART_REQUESTED,
+  SYSTEM_RESTARTED,
   THREAD_NOTIFICATION,
 } from '../core/envelope.ts';
 import { getEventsAfter, getLastEventSeq, getLogQuietSeconds } from '../core/events.ts';
-import { getMainThread, listBusyRunThreads } from '../core/threads.ts';
+import { getMainThread, getThread, listActiveTurnThreads, listBusyRunThreads } from '../core/threads.ts';
 import type { PendingRestartView } from '../api/contract.ts';
 
 // Kept in sync with supervisor.js by hand — the supervisor is dependency-free
@@ -183,6 +184,31 @@ export async function completePendingRestarts({
     console.log(`[restart] completed ${requests.length} pending restart request(s)`);
   }
 
+  // A thread run on turns (an orchestrator) has no session to resume and
+  // nothing to tell it that the process changed under it: its run rises on
+  // the next event addressed to it, and after a crash the events the router
+  // had already passed start no turn. So every boot — requested or not —
+  // addresses each such thread the fact of the restart; the event wakes it,
+  // and its turn reads what is unanswered in the transcript. A failure here
+  // leaves the thread asleep until its next event and never stops the boot.
+  try {
+    for (const thread of await listActiveTurnThreads()) {
+      await appendEvent({
+        type: SYSTEM_RESTARTED,
+        actor: 'system',
+        workspaceId: thread.workspaceId,
+        threadId: null,
+        targetThreadId: thread.id,
+        payload: {
+          ...(rollback ? { rolledBack: true, rollbackReason: rollback.reason ?? 'crash-loop' } : {}),
+          ...(migrationsError ? { migrationsFailed: migrationsError } : {}),
+        },
+      });
+    }
+  } catch (error) {
+    console.error('[restart] telling the threads run on turns about the restart failed:', error);
+  }
+
   // A rollback without a pending request still deserves a trace: the crash
   // loop that caused it may have had nothing to do with a restart request.
   if (rollback && !requests.length) {
@@ -210,9 +236,15 @@ export async function completePendingRestarts({
 }
 
 type RestartModuleHooks = {
-  // In-memory truth about coordinator turns in flight — injected by the
-  // composition root (the runtime does not know the coordinator, §3).
+  // In-memory truth about turns in flight of the agents that run on turns —
+  // the secretary's and the others' — injected by the composition root (the
+  // runtime does not know the harness, §3).
   isBusy(): boolean;
+  // The threads those turns are in flight in: a child thread among them is
+  // shown by name with the other busy threads, a main thread's turn is the
+  // secretary's. Without the hook every turn in flight reads as the
+  // secretary's.
+  turnThreads?(): string[];
   // Runs of programs, their calls and commands, and settlement of scheduled runs.
   hasProgramWork(): boolean;
   // In-memory truth about the remote engine (src/remote): a verb of a
@@ -231,7 +263,7 @@ type RestartModuleHooks = {
   pollIntervalMs?: number;
 };
 
-export function startRestartModule({ isBusy, hasProgramWork, hasRemoteWork, hasDeliveryWork, onRestartWindow, pollIntervalMs = POLL_INTERVAL_MS }: RestartModuleHooks): Consumer {
+export function startRestartModule({ isBusy, turnThreads, hasProgramWork, hasRemoteWork, hasDeliveryWork, onRestartWindow, pollIntervalMs = POLL_INTERVAL_MS }: RestartModuleHooks): Consumer {
   let exiting = false;
 
   const notifyLongPending = async (current: PendingRestart, blockedBy: string[]): Promise<void> => {
@@ -266,7 +298,13 @@ export function startRestartModule({ isBusy, hasProgramWork, hasRemoteWork, hasD
       return;
     }
 
-    const busyThreads = await listBusyRunThreads();
+    // The session threads with a turn in flight by their journal, and the
+    // child threads run on turns with one in flight by the process's count.
+    const inFlight = turnThreads?.() ?? [];
+    const turnBusy = (await Promise.all(inFlight.map(id => getThread(id)))).filter(
+      (thread): thread is NonNullable<typeof thread> => thread !== null && thread.parentId !== null && thread.status === 'active',
+    );
+    const busyThreads = [...(await listBusyRunThreads()), ...turnBusy];
     const blockedBy: string[] = [];
 
     if (busyThreads.length) {
@@ -278,7 +316,8 @@ export function startRestartModule({ isBusy, hasProgramWork, hasRemoteWork, hasD
       );
     }
 
-    const secretaryTurn = isBusy();
+    // A turn in flight that is no child thread's is a main thread's.
+    const secretaryTurn = isBusy() && (!turnThreads || inFlight.length > turnBusy.length || inFlight.length === 0);
 
     if (secretaryTurn) {
       blockedBy.push('a secretary turn in flight');

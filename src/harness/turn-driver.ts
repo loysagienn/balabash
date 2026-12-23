@@ -22,6 +22,9 @@ export type TurnRunOptions = RequestHead & {
   // Response id of the thread's previous request with this prefix; the
   // OpenAI driver asks the server for prompt-cache diagnostics against it.
   cacheComparisonResponseId?: string | null;
+  // Raised to cut the turn: the driver throws TurnCut before its next
+  // request to the model or its next call.
+  signal?: AbortSignal;
 };
 
 export type PrewarmOptions = RequestHead & {

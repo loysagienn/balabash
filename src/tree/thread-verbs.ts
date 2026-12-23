@@ -13,7 +13,7 @@
 //
 import { z } from 'zod';
 import { CapabilityError, FileId, FileRef, JsonObject, capability, type CallContext, type Caller } from '../catalog/index.ts';
-import { isRemoteAgent, spawnHeadless, startable } from '../capabilities/agent-catalog.ts';
+import { isRemoteAgent, isTurnAgent, spawnHeadless, startable } from '../capabilities/agent-catalog.ts';
 import { appendEvent, type AppendResult } from '../core/append.ts';
 import type { ContentBlock, FileRef as StoredFile, JsonObject as Json, RemoteAgentDeclaration, Thread } from '../core/contract.ts';
 import { AppendError, THREAD_CANCEL, THREAD_FINISH, THREAD_MESSAGE, type AppendInput } from '../core/envelope.ts';
@@ -392,6 +392,7 @@ const spawnAgent = capability({
         icon: agent.icon,
         headless,
         ...(remote ? { remote: true, options: input.options ?? {}, adopt: adopt !== undefined } : {}),
+        ...(!remote && isTurnAgent(agent) ? { turns: true } : {}),
         ...(files.length ? { files } : {}),
         ...(project ? { project } : {}),
         ...author,

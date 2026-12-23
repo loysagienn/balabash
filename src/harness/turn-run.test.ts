@@ -48,15 +48,20 @@ const probe: TurnAgent = {
     defaultMode: 'user',
     access: { nodes: ['projects'], addRoot: ['get_event'] },
   },
-  instructions: turnContract => `You are a probe.\n\n${turnContract}`,
-  model: 'probe-model',
-  fallbackModel: null,
-  effort: 'high',
-  transcript: { charLimit: 100_000, maxTotalChars: 100_000, historyLimit: 12 },
-  limits: { maxIterations: 2, maxOutputTokens: 777 },
-  keepaliveWindowMs: 0,
-  status: async ({ threadId }) => `[probe status of ${threadId}]`,
+  turns: {
+    instructions: turnContract => `You are a probe.\n\n${turnContract}`,
+    model: 'probe-model',
+    fallbackModel: null,
+    effort: 'high',
+    transcript: { charLimit: 100_000, maxTotalChars: 100_000, historyLimit: 12 },
+    limits: { maxIterations: 2, maxOutputTokens: 777 },
+    keepaliveWindowMs: 0,
+    status: async ({ threadId }) => `[probe status of ${threadId}]`,
+  },
 };
+
+// The probe with some of its turn settings changed.
+const probeWith = (turns: Partial<TurnAgent['turns']>): TurnAgent => ({ ...probe, turns: { ...probe.turns, ...turns } });
 
 // A scripted model: one response per request, in order — text, tool calls
 // or an error; past the script it ends the turn in silence. Records the
@@ -203,7 +208,7 @@ test('a turn past the agent’s iteration limit fails under the agent’s scope'
 test('a turn the backend cannot serve is retried on the agent’s fallback model', async t => {
   const threadId = await probeThread();
   const model = scripted([{ error: APIError.generate(500, { error: { message: 'Cannot connect to host' } }, undefined, new Headers()) }]);
-  const run = createTurnRun({ ...probe, fallbackModel: 'spare-model' }, { threadId, workspaceId: stand.workspaceId }, { anthropicClient: model.client });
+  const run = createTurnRun(probeWith({ fallbackModel: 'spare-model' }), { threadId, workspaceId: stand.workspaceId }, { anthropicClient: model.client });
 
   const event = await wake(t, run, threadId, 'Hello');
 
@@ -229,7 +234,7 @@ test('the transcript has the agent’s sizes: the snapshot window, the budget of
   // The budget: a rebuild that cannot afford the window keeps the ten newest events the transcript never drops.
   resetPromptState(threadId);
   const narrow = scripted();
-  const tight: TurnAgent = { ...probe, transcript: { ...probe.transcript, charLimit: 200 } };
+  const tight = probeWith({ transcript: { ...probe.turns.transcript, charLimit: 200 } });
   await wake(t, createTurnRun(tight, { threadId, workspaceId: stand.workspaceId }, { anthropicClient: narrow.client }), threadId, 'narrow');
   assert.equal(chunksOf(narrow.requests[0]!).flatMap(lines).length, 10);
 
@@ -243,7 +248,7 @@ test('the transcript has the agent’s sizes: the snapshot window, the budget of
 
   resetPromptState(threadId);
   const cramped = scripted();
-  const crampedRun = createTurnRun({ ...probe, transcript: { ...probe.transcript, maxTotalChars: 1 } }, { threadId, workspaceId: stand.workspaceId }, { anthropicClient: cramped.client });
+  const crampedRun = createTurnRun(probeWith({ transcript: { ...probe.turns.transcript, maxTotalChars: 1 } }), { threadId, workspaceId: stand.workspaceId }, { anthropicClient: cramped.client });
   await wake(t, crampedRun, threadId, 'first');
   await wake(t, crampedRun, threadId, 'second');
   assert.deepEqual(cramped.requests.map(request => chunksOf(request).length), [1, 1]);

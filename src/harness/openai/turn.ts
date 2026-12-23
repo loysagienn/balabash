@@ -23,6 +23,7 @@ import type {
   ResponseInput,
   ResponseInputItem,
 } from 'openai/resources/responses/responses';
+import { TurnCut } from '../turn-contract.ts';
 import type { DispatchResult, FunctionCall, PrewarmPrompt, RequestHead, TurnLimits, TurnOutcome, TurnPrompt } from '../turn-contract.ts';
 import { getLlmBackend } from './backend.ts';
 import type { LlmBackend } from './backend.ts';
@@ -95,6 +96,8 @@ type RunTurnOptions = Omit<RequestHead, 'effort'> & {
   // the first request asks the server for prompt-cache diagnostics against
   // it (free; recorded by the metrics).
   cacheComparisonResponseId?: string | null;
+  // Raised to cut the turn (TurnCut).
+  signal?: AbortSignal;
   // Test seam: the client and the backend description, the real ones by
   // default.
   deps?: {
@@ -132,6 +135,7 @@ export async function runTurn({
   metrics,
   dispatch,
   cacheComparisonResponseId,
+  signal,
   deps,
 }: RunTurnOptions): Promise<TurnOutcome> {
   const client: TurnClient = deps?.client ?? getOpenaiClient();
@@ -143,6 +147,10 @@ export async function runTurn({
   let firstResponseId: string | undefined;
 
   for (let iteration = 1; ; iteration += 1) {
+    if (signal?.aborted) {
+      throw new TurnCut();
+    }
+
     if (iteration > limits.maxIterations) {
       throw new Error(`turn did not end within ${limits.maxIterations} iterations (the model never called do_nothing)`);
     }
@@ -160,6 +168,11 @@ export async function runTurn({
 
     firstResponseId ??= response.id;
 
+    // Cut while the model was answering: the answer is dropped whole.
+    if (signal?.aborted) {
+      throw new TurnCut();
+    }
+
     const functionCalls = response.output.filter(item => item.type === 'function_call');
 
     if (!functionCalls.length) {
@@ -170,6 +183,10 @@ export async function runTurn({
     let ended = false;
 
     for (const functionCall of functionCalls) {
+      if (signal?.aborted) {
+        throw new TurnCut();
+      }
+
       const outcome = await dispatch({
         callId: functionCall.call_id,
         name: functionCall.name,

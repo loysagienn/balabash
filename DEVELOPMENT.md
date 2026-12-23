@@ -24,7 +24,8 @@ confidential from them.
   of it while the agent is idle, its own tools —
   and the loopback static server an agent renders its workbench files from).
 - `src/` — the app. `core/` (event log, envelopes, threads), `capabilities/`
-  (the agent runtime and session runner,
+  (the agent runtime and session runner, the runs of the threads whose
+  agent runs on turns instead of an SDK session,
   agent validation, per-user connections and installation secrets),
   `catalog/` (the capability catalog of the new tool scheme: what an author
   writes, the build with the rules of the scheme, signatures, grants,

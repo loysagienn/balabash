@@ -10,10 +10,11 @@ import { promisify } from 'node:util';
 import type { Consumer } from './core/consumers.ts';
 import { prisma } from './db/client.ts';
 import { config } from './config/index.ts';
-import { COORDINATOR_AGENT } from './core/threads.ts';
+import { COORDINATOR_AGENT, listActiveTurnThreads } from './core/threads.ts';
 import { extensionFilesApi } from './files/index.ts';
 import { loadAgents, repositoryAgentNames } from './capabilities/agent-catalog.ts';
 import { spawnAgentRun } from './capabilities/agent-runtime.ts';
+import { riseTurnAgentRun, spawnTurnAgentRun } from './capabilities/turn-agent-runtime.ts';
 import { resumeThreadRuns, tombstoneUnresumableThreads } from './capabilities/resume-runs.ts';
 import { journalExtensionFailure } from './runtime/extension-journal.ts';
 import { loadRemoteAgents } from './capabilities/remote-agent-source.ts';
@@ -28,7 +29,7 @@ import { sweepProcessGroups } from './runtime/process-groups.ts';
 import { startTelemetry } from './runtime/telemetry.ts';
 import { startSessionCleanup } from './capabilities/session-cleanup.ts';
 import { createCoordinatorRun, settleMainThreadStates } from './coordinator/index.ts';
-import { hasActiveTurns } from './harness/turn-run.ts';
+import { hasActiveTurns, settleLeftRunning, threadsWithActiveTurns } from './harness/turn-run.ts';
 import { startWebServer } from './api/index.ts';
 import { startBrowserLink } from './browser-link/index.ts';
 import { startThreadRouter } from './runtime/router.ts';
@@ -149,6 +150,15 @@ consumers.push({ name: 'codex-plan-limits', stop: startCodexPlanLimits() });
 // rises the run that would otherwise answer for the stale state.
 await settleMainThreadStates();
 
+// The same for the child threads run on turns (an orchestrator): no session
+// of theirs is resumed below — their runs rise on the first event addressed
+// to them, and every boot addresses them one (completePendingRestarts).
+try {
+  await settleLeftRunning(await listActiveTurnThreads());
+} catch (error) {
+  console.error('[app] settling the threads run on turns failed:', error);
+}
+
 // The threads that survived the sweep resume their sessions — runs
 // registered before the router starts, so what was addressed to them while
 // the process was down reaches them in order.
@@ -161,12 +171,17 @@ if (resumedRuns.resumed + resumedRuns.failed > 0) {
 consumers.push(
   startThreadRouter({
     // Lazy rise: a remote thread's facade (no run — the engine answers for
-    // it, after a restart as before), and the coordinator of a main thread.
-    // Any other active child has its run registered — spawned, or resumed at
-    // boot (resume-runs.ts).
+    // it, after a restart as before), the run of a thread run on turns (its
+    // context is the log — nothing to resume), and the coordinator of a main
+    // thread. Any other active child has its run registered — spawned, or
+    // resumed at boot (resume-runs.ts).
     createRun: thread => {
       if (thread.remote) {
         return remoteFacade(thread);
+      }
+
+      if (thread.turns) {
+        return riseTurnAgentRun(thread);
       }
 
       if (thread.parentId !== null || thread.agent !== COORDINATOR_AGENT) {
@@ -185,9 +200,16 @@ consumers.push(
       };
     },
 
-    // A remote thread opens (or adopts) its session through the engine; any
-    // other child is an agent run.
-    spawnRun: (thread, startedEvent) => (thread.remote ? openRemoteThread(thread, startedEvent) : spawnAgentRun(thread, startedEvent)),
+    // A remote thread opens (or adopts) its session through the engine; a
+    // thread run on turns gets its run of turns; any other child is a
+    // session agent's run.
+    spawnRun: (thread, startedEvent) => {
+      if (thread.remote) {
+        return openRemoteThread(thread, startedEvent);
+      }
+
+      return thread.turns ? spawnTurnAgentRun(thread, startedEvent) : spawnAgentRun(thread, startedEvent);
+    },
   }),
 );
 
@@ -243,6 +265,7 @@ await completePendingRestarts({ migrationsError });
 consumers.push(
   startRestartModule({
     isBusy: hasActiveTurns,
+    turnThreads: threadsWithActiveTurns,
     // What runs outside any agent turn does not survive a restart — the runs
     // of programs with the calls and commands they started, a scheduled run
     // from the moment its task is taken until its outcome is journaled and

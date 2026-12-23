@@ -25,6 +25,7 @@ import crypto from 'node:crypto';
 import type { CatalogOpeningContext, PrewarmPrompt, TurnPrompt } from '../turn-contract.ts';
 import { getLlmBackend } from './backend.ts';
 import { buildTranscript } from './transcript.ts';
+import type { TranscriptReader } from './transcript.ts';
 
 type PromptEvent = Parameters<typeof buildTranscript>[0][number] & { seq: bigint };
 
@@ -33,6 +34,8 @@ export type PromptTranscript = {
   // The agent the thread belongs to: its own events are ambient in the
   // transcript (transcript.ts).
   self: string;
+  // How a request to finish the thread itself reads in its own transcript.
+  finishRequest: TranscriptReader['finishRequest'];
   // The transcript budget of a rebuild (and of every turn on a backend with
   // an automatic prompt cache, see buildTurnPrompt), in chars.
   charLimit: number;
@@ -118,7 +121,11 @@ export function buildTurnPrompt({
   statusText,
   ...head
 }: BuildTurnPromptOptions): TurnPrompt | null {
-  const transcriptOptions = { charLimit: transcript.charLimit, self: transcript.self };
+  const transcriptOptions = {
+    charLimit: transcript.charLimit,
+    self: transcript.self,
+    reader: { threadId, finishRequest: transcript.finishRequest },
+  };
 
   // Rebuild from the log on each stateless turn. Only the first request
   // starts with the same tool list across turns with an unchanged grant.

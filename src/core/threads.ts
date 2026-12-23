@@ -22,8 +22,9 @@ import type { ThreadFilters } from './thread-query.ts';
 export { COORDINATOR_AGENT } from './agent-names.ts';
 
 // A threads row as the reads below select it: the projection's columns
-// plus `headless` and `remote`, read from the thread's own thread.started.
-type ThreadReadRow = ThreadRow & { headless: boolean; remote: boolean };
+// plus `headless`, `remote` and `turns`, read from the thread's own
+// thread.started.
+type ThreadReadRow = ThreadRow & { headless: boolean; remote: boolean; turns: boolean };
 
 // A thread without the summary it left: what a list of threads shows.
 export type ThreadHead = Omit<Thread, 'summary'>;
@@ -40,6 +41,7 @@ function toThreadHead(row: Omit<ThreadReadRow, 'summary'>): ThreadHead {
     projectId: row.projectId,
     headless: row.headless,
     remote: row.remote,
+    turns: row.turns,
     createdSeq: row.createdSeq,
     terminalSeq: row.terminalSeq,
     createdAt: row.createdAt,
@@ -53,7 +55,7 @@ function toThread(row: ThreadReadRow): Thread {
 
 // Every read of threads is raw SQL over this shape: the columns of the
 // projection aliased to the model's field names, and the spawn-time facts
-// `headless` and `remote` joined in from the thread.started the row was
+// `headless`, `remote` and `turns` joined in from the thread.started the row was
 // created by (`created_seq` is its seq, the primary key of events — one
 // lookup per row). The row does not store them — the event is their only
 // source; `= 'true'::jsonb` reads a boolean and nothing else as true (a
@@ -67,6 +69,7 @@ const THREAD_HEAD_COLUMNS = Prisma.sql`threads.id, threads.workspace_id AS "work
        threads.description, threads.status, threads.project_id AS "projectId",
        COALESCE(started.payload -> 'headless' = 'true'::jsonb, false) AS headless,
        COALESCE(started.payload -> 'remote' = 'true'::jsonb, false) AS remote,
+       COALESCE(started.payload -> 'turns' = 'true'::jsonb, false) AS turns,
        threads.created_seq AS "createdSeq", threads.terminal_seq AS "terminalSeq",
        threads.created_at AS "createdAt", threads.updated_at AS "updatedAt"`;
 const THREAD_COLUMNS = Prisma.sql`${THREAD_HEAD_COLUMNS}, threads.summary`;
@@ -179,18 +182,32 @@ export async function countThreadsAt(workspaceId: string, filters: ThreadCountFi
   );
 }
 
-// The threads whose life is a run of this process: every active non-main
-// thread except the remote ones — a remote agent's thread mirrors a session
-// elsewhere, holds nothing in memory and survives a restart as a row and a
-// cursor (src/remote). The boot sweep and the resume of runs ask for this
-// set; the restart's safe window for its busy part.
+// The threads whose life is an SDK session run by this process: every active
+// non-main thread except the remote ones and the ones run on turns. A remote
+// agent's thread mirrors a session elsewhere, holds nothing in memory and
+// survives a restart as a row and a cursor (src/remote); a thread run on
+// turns has no session at all — its context is the log, and its turn in
+// flight is the process's own count (src/harness/turn-run.ts). The boot
+// sweep and the resume of runs ask for this set; the restart's safe window
+// for its busy part.
 const ACTIVE_RUN_THREADS = Prisma.sql`threads.status = 'active' AND threads.parent_id IS NOT NULL
-  AND NOT COALESCE(started.payload -> 'remote' = 'true'::jsonb, false)`;
+  AND NOT COALESCE(started.payload -> 'remote' = 'true'::jsonb, false)
+  AND NOT COALESCE(started.payload -> 'turns' = 'true'::jsonb, false)`;
 
-// Every active non-main, non-remote thread across all workspaces — the boot
-// sweep and the resume of runs (src/capabilities/resume-runs.ts).
+// Every active non-main thread with an SDK session across all workspaces —
+// the boot sweep and the resume of runs (src/capabilities/resume-runs.ts).
 export async function listActiveChildThreads(): Promise<Thread[]> {
   return readThreads(prisma, ACTIVE_RUN_THREADS, Prisma.sql`ORDER BY threads.created_seq`);
+}
+
+// Every active non-main thread run on turns across all workspaces, oldest
+// first — what a boot settles and wakes (system.restarted).
+export async function listActiveTurnThreads(): Promise<Thread[]> {
+  return readThreads(
+    prisma,
+    Prisma.sql`threads.status = 'active' AND threads.parent_id IS NOT NULL AND COALESCE(started.payload -> 'turns' = 'true'::jsonb, false)`,
+    Prisma.sql`ORDER BY threads.created_seq`,
+  );
 }
 
 // The run threads with an agent turn in flight: the last session.state their
@@ -334,6 +351,10 @@ type StartThreadInput = {
   remote?: boolean;
   options?: JsonObject;
   adopt?: boolean;
+  // The thread of an agent that runs on turns (TurnAgentDeclaration): the
+  // fact travels in the event, so that a boot knows the thread's kind
+  // before the agent catalog is loaded.
+  turns?: boolean;
   // The attachments of the spawn prompt — stored files the spawner already
   // validated against the workspace; recorded as fileIds + files, the way a
   // thread.message carries them (src/core/file-blocks.ts).
@@ -373,6 +394,10 @@ export async function startThread(options: StartThreadInput): Promise<Thread> {
 
   if (options.remote !== undefined) {
     payload.remote = options.remote;
+  }
+
+  if (options.turns !== undefined) {
+    payload.turns = options.turns;
   }
 
   if (options.options !== undefined) {

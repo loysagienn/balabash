@@ -11,11 +11,11 @@ import { workspaceDbPath } from '../workspace/layout.ts';
 import { dropReport, reportLeft, takeReport } from '../core/thread-end.ts';
 import { describeFinishRequest } from './thread-verbs.ts';
 import type {
-  AgentDeclaration,
   AgentRun,
   AgentSdkSession,
   Event,
   RunContext,
+  SessionAgentDeclaration,
   SessionEnvironment,
 } from '../core/contract.ts';
 
@@ -155,7 +155,7 @@ export function isUnattended(headless: boolean, startedBy: string): boolean {
 }
 
 export function createSessionRun(
-  declaration: AgentDeclaration,
+  declaration: SessionAgentDeclaration,
   prompt: string,
   ctx: RunContext,
 ): AgentRun {

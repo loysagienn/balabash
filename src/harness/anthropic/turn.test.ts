@@ -320,7 +320,7 @@ it('replays a journaled opening through the secretary turn, its scheduled keepal
   const reduced = { ...prefix, deferredTools: port.head.deferredTools.filter(fn => fn.name !== 'projects_list') };
   assert.equal(buildKeepalivePrompt(reduced), null);
   const snapshot = await getTranscript(threadId, { last: 400 });
-  const rebuilt = buildTurnPrompt({ ...reduced, events: snapshot, lastSeq: snapshot.at(-1)!.seq, snapshotFull: false, statusText: 'status', transcript: { self: 'coordinator', charLimit: 50_000, maxTotalChars: 200_000 } });
+  const rebuilt = buildTurnPrompt({ ...reduced, events: snapshot, lastSeq: snapshot.at(-1)!.seq, snapshotFull: false, statusText: 'status', transcript: { self: 'coordinator', finishRequest: () => '', charLimit: 50_000, maxTotalChars: 200_000 } });
   assert.ok(rebuilt);
   assert.deepEqual(rebuilt.openings ?? [], []);
 });

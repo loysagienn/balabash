@@ -13,59 +13,33 @@
 // What differs between the agents that run here is declared by the agent
 // (TurnAgent); the first of them is the secretary (src/coordinator).
 
-import type { AgentPassport, EffortLevel, Event } from '../core/contract.ts';
+import type { AgentPassport, Event, TurnAgentSpec } from '../core/contract.ts';
 import { appendEvent } from '../core/append.ts';
-import { getTranscript } from '../core/events.ts';
-import { SYSTEM_EXCEPTION } from '../core/envelope.ts';
+import { getLastThreadEvent, getTranscript } from '../core/events.ts';
+import { SYSTEM_EXCEPTION, THREAD_COMPLETED } from '../core/envelope.ts';
+import { completionPayload, dropReport, takeReport } from '../core/thread-end.ts';
+import { describeFinishRequest } from '../capabilities/thread-verbs.ts';
+import { sessionStateFrom } from '../projections/session.ts';
 import type { SessionState } from '../projections/session.ts';
 import { deliverThreadMessage } from '../tree/thread-verbs.ts';
-import { buildTurnPrompt, buildKeepalivePrompt, catalogOpenings, markPromptStateWarm } from './openai/prompt-builder.ts';
+import { buildTurnPrompt, buildKeepalivePrompt, catalogOpenings, markPromptStateWarm, resetPromptState } from './openai/prompt-builder.ts';
 import { getLlmBackend } from './openai/backend.ts';
 import { isModelUnavailable } from './openai/turn.ts';
 import { createJournalWriter } from './session-journal.ts';
 import type { JournalWriter } from './session-journal.ts';
-import type { TurnLimits } from './turn-contract.ts';
+import { TurnCut } from './turn-contract.ts';
 import { getTurnDriver, type TurnClients } from './turn-driver.ts';
 import { createTurnPort } from './turn-port.ts';
 
-// An agent that runs on turns. Every value is read when a turn or a ping
-// needs it, never captured by a run: an agent whose settings come from the
-// configuration declares them as getters.
+// An agent that runs on turns: its passport — the agent's grant, and its
+// name: the author of what a turn says and the one whose events are ambient
+// in its own transcript — and what it declares for its turns (TurnAgentSpec,
+// src/core/contract.ts). A TurnAgentDeclaration is one as it stands; the
+// secretary is one by src/coordinator. Every value of `turns` is read when a
+// turn or a ping needs it, never captured by a run.
 export type TurnAgent = {
-  // The agent's grant, and its name: the author of what a turn says and the
-  // one whose events are ambient in its own transcript.
   passport: AgentPassport;
-  // The role's instructions around the turn contract paragraph of the
-  // configured backend (turn-port.ts) — part of the prompt-cache head: keep
-  // the text byte-stable.
-  instructions: (turnContract: string) => string;
-  // The model of a turn, and the one a turn is retried on when the backend
-  // could not serve the first (null — no retry).
-  model: string;
-  fallbackModel: string | null;
-  // Reasoning effort, where the backend takes one.
-  effort: EffortLevel;
-  transcript: {
-    // Char budget of a rebuilt transcript.
-    charLimit: number;
-    // Chars the frozen chunks may grow to between rebuilds (explicit prompt
-    // cache only).
-    maxTotalChars: number;
-    // Raw snapshot window in events, taken with a margin: the transcript
-    // builder selects from it by char budget, so the effective depth per
-    // event class differs.
-    historyLimit: number;
-  };
-  limits: TurnLimits;
-  // How long after the last turn the thread's cached prefix is kept warm
-  // with prewarm pings; 0 disables.
-  keepaliveWindowMs: number;
-  // The volatile counterpart of the static head, rendered fresh every turn
-  // into the prompt's uncached tail (§8.1): the authoritative present of the
-  // thread — the time, what is running. Current state lives here, not in
-  // the instructions or the function definitions: it must not reset the
-  // cache head.
-  status: (thread: { workspaceId: string; threadId: string }) => Promise<string>;
+  turns: TurnAgentSpec;
 };
 
 // Prompt-cache keep-alive: after a turn, the thread's cached prefix is
@@ -87,7 +61,14 @@ const STATE_RETRY_MS = 5_000;
 const STATE_RETRY_MAX_MS = 5 * 60 * 1000;
 
 export type TurnRun = {
+  // Non-blocking wake: the event itself is read from the log.
   accept: (event: Event) => void;
+  // The thread is over: no turn follows, the one in flight is cut, the
+  // timers are dropped. Idempotent.
+  abort: (reason?: string) => void;
+  // Soft stop (thread.interrupt): cut the turn in flight, keep the run
+  // waiting for the next event. A no-op when idle.
+  interrupt: () => void;
 };
 
 // Tests can substitute the model client, journal writer and timer delays.
@@ -97,21 +78,32 @@ export type TurnRunDeps = TurnClients & {
   keepaliveIntervalMs?: number;
 };
 
-// Turns in flight, process-wide and of every agent — the restart module's
-// busy check: a wake increments synchronously (accept → loop before the
-// first await), so "no turn and 20s of log quiet" cannot race a fresh wake.
-let activeTurns = 0;
+// The threads with a turn in flight, process-wide and of every agent — the
+// restart module's busy check: a wake adds its thread synchronously (accept
+// → loop before the first await), so "no turn and 20s of log quiet" cannot
+// race a fresh wake.
+const turnsInFlight = new Set<string>();
 
 export function hasActiveTurns(): boolean {
-  return activeTurns > 0;
+  return turnsInFlight.size > 0;
+}
+
+export function threadsWithActiveTurns(): string[] {
+  return [...turnsInFlight];
 }
 
 export function createTurnRun(agent: TurnAgent, { threadId, workspaceId }: { threadId: string; workspaceId: string }, deps: TurnRunDeps = {}): TurnRun {
   const journal = deps.journal ?? createJournalWriter();
   const driver = getTurnDriver(deps);
+  const { turns } = agent;
   const { name } = agent.passport;
   let wakePending = false;
   let running = false;
+  // The thread is over (aborted from outside, or completed by its own
+  // report): nothing runs and nothing is written any more.
+  let stopped = false;
+  // The signal of the turn in flight, raised to cut it.
+  let turnAbort: AbortController | null = null;
 
   // The course of the thread for the console's header and lists: the same
   // session.state the SDK journals write for the inner sessions of the
@@ -127,7 +119,7 @@ export function createTurnRun(agent: TurnAgent, { threadId, workspaceId }: { thr
   // lost one is retried by itself (STATE_RETRY_MS). So a loop whose wakes
   // rendered to nothing writes nothing once the state is known, and a `run`
   // a dead process left behind is the boot sweep's business
-  // (settleMainThreadStates). Not part of the transcript (getTranscript
+  // (settleLeftRunning). Not part of the transcript (getTranscript
   // excludes session.*) and routed to no one (ROUTED_TYPES) — the write
   // does not wake this very run.
   let state: SessionState | null = null;
@@ -154,7 +146,7 @@ export function createTurnRun(agent: TurnAgent, { threadId, workspaceId }: { thr
   };
 
   const setState = async (next: SessionState): Promise<void> => {
-    if (state === next) {
+    if (state === next || stopped) {
       return;
     }
 
@@ -164,7 +156,7 @@ export function createTurnRun(agent: TurnAgent, { threadId, workspaceId }: { thr
 
     if (written) {
       retryDelay = deps.stateRetryMs ?? STATE_RETRY_MS;
-    } else if (state === next) {
+    } else if (state === next && !stopped) {
       state = null;
       retryState(next);
     }
@@ -186,7 +178,7 @@ export function createTurnRun(agent: TurnAgent, { threadId, workspaceId }: { thr
     // Pings refresh an explicit prompt cache (OpenAI's, Anthropic's
     // breakpoints); a backend with an automatic prefix cache has nothing to
     // keep warm.
-    if (agent.keepaliveWindowMs <= 0 || getLlmBackend().promptCache !== 'explicit') {
+    if (stopped || turns.keepaliveWindowMs <= 0 || getLlmBackend().promptCache !== 'explicit') {
       return;
     }
 
@@ -199,18 +191,18 @@ export function createTurnRun(agent: TurnAgent, { threadId, workspaceId }: { thr
 
   const keepalive = async (): Promise<void> => {
     // A turn in flight refreshes the prefix itself and re-arms on exit.
-    if (running) {
+    if (running || stopped) {
       return;
     }
 
-    if (Date.now() - lastTurnAt > agent.keepaliveWindowMs) {
+    if (Date.now() - lastTurnAt > turns.keepaliveWindowMs) {
       return;
     }
 
     try {
-      const model = agent.model;
+      const model = turns.model;
       const port = await createTurnPort(agent, workspaceId, threadId);
-      const head = { model, effort: agent.effort, ...port.head };
+      const head = { model, effort: turns.effort, ...port.head };
       // No status: the ping refreshes the frozen prefix and nothing after
       // it — the status would ride behind the last breakpoint at the
       // uncached rate for no one to read.
@@ -243,8 +235,24 @@ export function createTurnRun(agent: TurnAgent, { threadId, workspaceId }: { thr
     armKeepalive();
   };
 
-  const turn = async (model: string): Promise<void> => {
-    const { charLimit, maxTotalChars, historyLimit } = agent.transcript;
+  // The thread's own end: the report end_thread left in a turn that ran its
+  // course completes the thread, and the run with it — the terminal, once
+  // routed, drops the run from the registry.
+  const complete = async (report: NonNullable<ReturnType<typeof takeReport>>): Promise<void> => {
+    await setState('wait');
+    await appendEvent({
+      type: THREAD_COMPLETED,
+      actor: 'agent',
+      agentName: name,
+      workspaceId,
+      threadId,
+      payload: completionPayload(report.summary, report),
+    });
+    stop();
+  };
+
+  const turn = async (model: string, signal: AbortSignal): Promise<void> => {
+    const { charLimit, maxTotalChars, historyLimit } = turns.transcript;
     const events = await getTranscript(threadId, { last: historyLimit });
 
     if (!events.length) {
@@ -253,16 +261,16 @@ export function createTurnRun(agent: TurnAgent, { threadId, workspaceId }: { thr
 
     const lastSeq = events.at(-1)!.seq;
     const port = await createTurnPort(agent, workspaceId, threadId);
-    const statusText = await agent.status({ workspaceId, threadId });
+    const statusText = await turns.status({ workspaceId, threadId });
 
-    const head = { model, effort: agent.effort, ...port.head };
+    const head = { model, effort: turns.effort, ...port.head };
     const prompt = buildTurnPrompt({
       threadId,
       events,
       lastSeq,
       grantKey: port.grantKey,
       snapshotFull: events.length >= historyLimit,
-      transcript: { self: name, charLimit, maxTotalChars },
+      transcript: { self: name, finishRequest: describeFinishRequest, charLimit, maxTotalChars },
       ...head,
       statusText,
     });
@@ -280,7 +288,7 @@ export function createTurnRun(agent: TurnAgent, { threadId, workspaceId }: { thr
     const openings = catalogOpenings(threadId);
     const outcome = await driver.runTurn({
       ...head,
-      limits: agent.limits,
+      limits: turns.limits,
       prompt,
       metrics: {
         workspaceId,
@@ -292,10 +300,18 @@ export function createTurnRun(agent: TurnAgent, { threadId, workspaceId }: { thr
       dispatch: async call => port.dispatch(call, openings),
       deliverText: text => deliverThreadMessage({ caller: { workspaceId, threadId, agentName: name }, program: null }, text),
       cacheComparisonResponseId: lastResponseId,
+      signal,
     });
 
     lastResponseId = outcome.firstResponseId;
     lastTurnAt = Date.now();
+
+    // The turn ran its course: a report left in it ends the thread.
+    const report = takeReport(threadId);
+
+    if (report !== null && !stopped) {
+      await complete(report);
+    }
   };
 
   // A failed turn is journaled into the thread; it does not self-retrigger
@@ -308,8 +324,18 @@ export function createTurnRun(agent: TurnAgent, { threadId, workspaceId }: { thr
   // Every turn starts on the agent's model again: the backend's own
   // retries are the only wait, and the turn after the outage needs no
   // switch back. Returns the fallback model the turn is to be retried on.
+  // A turn that did not run its course — failed or cut — takes the report
+  // left in it along: a thread ends by a turn that ran to its end. A cut
+  // turn (TurnCut) is no failure and is journaled as none.
   const failed = async (error: unknown, model: string, retry: boolean): Promise<string | null> => {
-    const configured = retry && isModelUnavailable(error) ? agent.fallbackModel : null;
+    dropReport(threadId);
+
+    // A thread that is over has nobody to tell about its last turn either.
+    if (error instanceof TurnCut || stopped) {
+      return null;
+    }
+
+    const configured = retry && isModelUnavailable(error) ? turns.fallbackModel : null;
     const fallbackModel = configured === model ? null : configured;
 
     console.error(`[${name}:${threadId}] turn failed on ${model}${fallbackModel ? `, retrying on ${fallbackModel}` : ''}:`, error);
@@ -334,28 +360,34 @@ export function createTurnRun(agent: TurnAgent, { threadId, workspaceId }: { thr
 
   const loop = async (): Promise<void> => {
     running = true;
-    activeTurns += 1;
+    turnsInFlight.add(threadId);
 
     try {
-      while (wakePending) {
+      while (wakePending && !stopped) {
         wakePending = false;
 
-        const model = agent.model;
+        // One signal for the turn and its retry: a cut ends both.
+        const abort = new AbortController();
+        const model = turns.model;
         let fallbackModel: string | null = null;
 
+        turnAbort = abort;
+
         try {
-          await turn(model);
+          await turn(model, abort.signal);
         } catch (error) {
           fallbackModel = await failed(error, model, true);
         }
 
-        if (fallbackModel) {
+        if (fallbackModel && !abort.signal.aborted) {
           try {
-            await turn(fallbackModel);
+            await turn(fallbackModel, abort.signal);
           } catch (error) {
             await failed(error, fallbackModel, false);
           }
         }
+
+        turnAbort = null;
       }
     } finally {
       // Queued, not awaited: the loop's exit stays synchronous after its
@@ -363,20 +395,84 @@ export function createTurnRun(agent: TurnAgent, { threadId, workspaceId }: { thr
       // check and `running = false`. The writer's chain keeps the order.
       void setState('wait');
       running = false;
-      activeTurns -= 1;
+      turnsInFlight.delete(threadId);
       // Armed after every loop, including skipped and failed turns: the
       // ping itself checks whether there is still a warm prefix to refresh.
       armKeepalive();
     }
   };
 
+  // The end of the run: nothing more is written for the thread — a state
+  // write for a thread that is over would only be refused and retried.
+  function stop(): void {
+    stopped = true;
+    wakePending = false;
+    turnAbort?.abort();
+
+    if (keepaliveTimer) {
+      clearTimeout(keepaliveTimer);
+      keepaliveTimer = null;
+    }
+
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+
+    dropReport(threadId);
+    resetPromptState(threadId);
+  }
+
   return {
     accept: () => {
+      if (stopped) {
+        return;
+      }
+
       wakePending = true;
 
       if (!running) {
         void loop();
       }
     },
+
+    abort: () => {
+      if (!stopped) {
+        stop();
+      }
+    },
+
+    interrupt: () => {
+      turnAbort?.abort();
+    },
   };
+}
+
+// Boot sweep: a thread run on turns whose newest session.state is `run` was
+// left so by a process that died mid-turn — the model is not working, and
+// the thread's run rises on the next routed event only. Settles each such
+// thread to `wait` before the router starts, so no run of this process has
+// written anything yet. Observational like the writes of a run: a failure
+// is logged, the boot goes on. Returns the number of threads settled.
+export async function settleLeftRunning(threads: Array<{ id: string }>, deps: { journal?: JournalWriter } = {}): Promise<number> {
+  const journal = deps.journal ?? createJournalWriter();
+  let settled = 0;
+
+  try {
+    for (const thread of threads) {
+      const last = await getLastThreadEvent(thread.id, 'session.state');
+
+      if (!last || sessionStateFrom(last.payload) !== 'run') {
+        continue;
+      }
+
+      if (await journal.write(thread.id, [{ type: 'session.state', payload: { state: 'wait' } }])) {
+        settled += 1;
+      }
+    }
+  } catch (error) {
+    console.error('[turn-run] settling the threads left in `run` failed:', error);
+  }
+
+  return settled;
 }

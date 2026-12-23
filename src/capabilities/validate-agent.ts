@@ -20,7 +20,10 @@ const ALLOWED_KEYS = new Set([
   'notification',
   'resumable',
   'session',
+  'turns',
 ]);
+
+const TURNS_KEYS = new Set(['instructions', 'model', 'fallbackModel', 'effort', 'transcript', 'limits', 'keepaliveWindowMs', 'status']);
 
 const SESSION_KEYS = new Set([
   'instructions',
@@ -50,6 +53,55 @@ function checkModes(candidate: Record<string, unknown>, filename: string): void 
   if (!Array.isArray(modes) || !modes.every(mode => mode === 'user' || mode === 'headless') ||
       new Set(modes).size !== modes.length || !modes.includes(defaultMode)) {
     throw new Error(`${filename} modes must list supported modes (user, headless) and include defaultMode`);
+  }
+}
+
+function isPositiveInteger(value: unknown): boolean {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0;
+}
+
+// The turns of an agent that runs on turns (TurnAgentSpec). The values are
+// read here once, so a setting that comes from the configuration (a getter)
+// fails the boot when the configuration lacks it.
+function checkTurns(turns: unknown, filename: string): void {
+  if (!isObject(turns)) {
+    throw new Error(`${filename} agent.turns must be an object`);
+  }
+
+  const unknownKeys = Object.keys(turns).filter(key => !TURNS_KEYS.has(key));
+
+  if (unknownKeys.length) {
+    throw new Error(`${filename} agent.turns has unknown keys: ${unknownKeys.join(', ')}`);
+  }
+
+  if (typeof turns.instructions !== 'function' || typeof turns.status !== 'function') {
+    throw new Error(`${filename} agent.turns.instructions and agent.turns.status must be functions`);
+  }
+
+  if (typeof turns.model !== 'string' || !turns.model.trim()) {
+    throw new Error(`${filename} agent.turns.model must be a non-empty string`);
+  }
+
+  if (turns.fallbackModel !== null && (typeof turns.fallbackModel !== 'string' || !turns.fallbackModel.trim())) {
+    throw new Error(`${filename} agent.turns.fallbackModel must be a non-empty string or null`);
+  }
+
+  if (!SESSION_EFFORTS.has(turns.effort as string)) {
+    throw new Error(`${filename} agent.turns.effort must be one of low, medium, high, xhigh, max`);
+  }
+
+  const { transcript, limits } = turns;
+
+  if (!isObject(transcript) || !['charLimit', 'maxTotalChars', 'historyLimit'].every(key => isPositiveInteger(transcript[key]))) {
+    throw new Error(`${filename} agent.turns.transcript must give charLimit, maxTotalChars and historyLimit as positive integers`);
+  }
+
+  if (!isObject(limits) || !['maxIterations', 'maxOutputTokens'].every(key => isPositiveInteger(limits[key]))) {
+    throw new Error(`${filename} agent.turns.limits must give maxIterations and maxOutputTokens as positive integers`);
+  }
+
+  if (typeof turns.keepaliveWindowMs !== 'number' || !Number.isFinite(turns.keepaliveWindowMs) || turns.keepaliveWindowMs < 0) {
+    throw new Error(`${filename} agent.turns.keepaliveWindowMs must be a non-negative number`);
   }
 }
 
@@ -96,8 +148,8 @@ export function validateAgent(module: Record<string, unknown>, filename: string)
     throw new Error(`${filename} agent.icon must be a non-empty string when present`);
   }
 
-  if (candidate.sdk !== 'claude' && candidate.sdk !== 'codex') {
-    throw new Error(`${filename} agent.sdk must be one of claude, codex`);
+  if (candidate.sdk !== 'claude' && candidate.sdk !== 'codex' && candidate.sdk !== 'llm') {
+    throw new Error(`${filename} agent.sdk must be one of claude, codex, llm`);
   }
 
   checkModes(candidate, filename);
@@ -129,6 +181,21 @@ export function validateAgent(module: Record<string, unknown>, filename: string)
 
   if (candidate.resumable !== undefined && typeof candidate.resumable !== 'boolean') {
     throw new Error(`${filename} agent.resumable must be a boolean when present`);
+  }
+
+  // An agent that runs on turns declares `turns` and no session.
+  if (candidate.sdk === 'llm') {
+    if (candidate.session !== undefined || candidate.resumable !== undefined) {
+      throw new Error(`${filename} an agent that runs on turns (sdk llm) declares turns, not session or resumable`);
+    }
+
+    checkTurns(candidate.turns, filename);
+
+    return candidate as unknown as AgentDeclaration;
+  }
+
+  if (candidate.turns !== undefined) {
+    throw new Error(`${filename} agent.turns belongs to an agent that runs on turns (sdk llm)`);
   }
 
   const session = candidate.session;

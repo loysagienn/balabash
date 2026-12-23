@@ -10,7 +10,7 @@
 // loudly rather than failing the boot — an installation's file is not the
 // bundle's to roll back.
 
-import type { AgentDeclaration, AgentPassport, RemoteAgentDeclaration } from '../core/contract.ts';
+import type { AgentDeclaration, AgentPassport, RemoteAgentDeclaration, SessionAgentDeclaration, TurnAgentDeclaration } from '../core/contract.ts';
 import { accessProfiles, coordinator } from '../../agents/access.ts';
 import type { GrantPolicy } from '../catalog/grant.ts';
 import { CapabilityError } from '../catalog/errors.ts';
@@ -18,13 +18,24 @@ import { agentModules } from '../../agents/index.ts';
 import { validateAgent } from './validate-agent.ts';
 
 // Any agent of the catalog: a repository declaration (a session behind an
-// SDK here) or a remote one (a session in an external system, mirrored).
+// SDK here, or turns of Balabash's own harness) or a remote one (a session
+// in an external system, mirrored).
 export type CatalogAgent = AgentDeclaration | RemoteAgentDeclaration;
 
 let agents = new Map<string, CatalogAgent>();
 
 export function isRemoteAgent(agent: CatalogAgent): agent is RemoteAgentDeclaration {
   return 'kind' in agent && agent.kind === 'remote';
+}
+
+// An agent run on turns by Balabash's own harness (src/harness/turn-run.ts).
+export function isTurnAgent(agent: CatalogAgent): agent is TurnAgentDeclaration {
+  return 'sdk' in agent && agent.sdk === 'llm';
+}
+
+// An agent with an SDK session behind it.
+export function isSessionAgent(agent: CatalogAgent): agent is SessionAgentDeclaration {
+  return 'sdk' in agent && agent.sdk !== 'llm';
 }
 
 export function loadAgents(remote: RemoteAgentDeclaration[] = []): void {

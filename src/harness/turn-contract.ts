@@ -90,6 +90,19 @@ export type LlmRequestContext = {
   purpose: 'turn' | 'keepalive';
 };
 
+// A turn cut from outside — the Stop of a surface, the end of its thread:
+// what a driver throws when the signal of the turn is raised. It checks the
+// signal before every request to the model, when the answer is in and
+// before every call it would dispatch: a request in flight and a call in
+// flight run to their end and nothing follows them — an answer that came
+// to a cut turn is dropped whole, its text unsaid. Not a failure: the run
+// journals none.
+export class TurnCut extends Error {
+  constructor() {
+    super('the turn was cut');
+  }
+}
+
 export type TurnOutcome = {
   // Id of the turn's first response — the next baseline for cache
   // diagnostics where the provider offers them.

@@ -25,6 +25,7 @@
 //   entry; the status after it is the one thing a ping leaves out.
 
 import type Anthropic from '@anthropic-ai/sdk';
+import { TurnCut } from '../turn-contract.ts';
 import type { DispatchResult, FunctionCall, FunctionDefinition, PrewarmPrompt, RequestHead, TurnLimits, TurnOutcome, TurnPrompt } from '../turn-contract.ts';
 import { getAnthropicClient } from './client.ts';
 import { catalogBlocks, openingBlocks } from './content.ts';
@@ -103,6 +104,8 @@ type RunTurnOptions = RequestHead & {
   // A text block of a response: the model's message to the user, delivered
   // before the tool calls of the same response are dispatched.
   deliverText: (text: string) => Promise<void>;
+  // Raised to cut the turn (TurnCut).
+  signal?: AbortSignal;
   // Test seam: the client, the configured one by default.
   deps?: {
     client?: AnthropicTurnClient;
@@ -115,7 +118,7 @@ function describeStop(message: Anthropic.Message): string {
   return details ? `${message.stop_reason} (${details.category ?? 'uncategorized'}: ${details.explanation ?? 'no explanation'})` : String(message.stop_reason);
 }
 
-export async function runTurn({ model, instructions, tools, deferredTools, effort, limits, prompt, metrics, dispatch, deliverText, deps }: RunTurnOptions): Promise<TurnOutcome> {
+export async function runTurn({ model, instructions, tools, deferredTools, effort, limits, prompt, metrics, dispatch, deliverText, signal, deps }: RunTurnOptions): Promise<TurnOutcome> {
   const client: AnthropicTurnClient = deps?.client ?? getAnthropicClient();
   const head: RequestHead = { model, instructions, tools, deferredTools, effort };
 
@@ -123,6 +126,10 @@ export async function runTurn({ model, instructions, tools, deferredTools, effor
   let firstResponseId: string | undefined;
 
   for (let iteration = 1; ; iteration += 1) {
+    if (signal?.aborted) {
+      throw new TurnCut();
+    }
+
     if (iteration > limits.maxIterations) {
       throw new Error(`turn did not end within ${limits.maxIterations} iterations (the model kept calling tools)`);
     }
@@ -130,6 +137,11 @@ export async function runTurn({ model, instructions, tools, deferredTools, effor
     const response = await metrics.measure(() => client.messages.create(baseRequest(head, limits.maxOutputTokens, messages)));
 
     firstResponseId ??= response.id;
+
+    // Cut while the model was answering: the answer is dropped whole.
+    if (signal?.aborted) {
+      throw new TurnCut();
+    }
 
     // A cut response may carry truncated tool inputs; a refusal carries
     // nothing to act on. Both are the turn's failure, journaled by the
@@ -160,6 +172,10 @@ export async function runTurn({ model, instructions, tools, deferredTools, effor
     const notes: Anthropic.TextBlockParam[] = [];
 
     for (const toolUse of toolUses) {
+      if (signal?.aborted) {
+        throw new TurnCut();
+      }
+
       const outcome = await dispatch({
         callId: toolUse.id,
         name: toolUse.name,

@@ -34,6 +34,7 @@ export const AGENT_ASK_RESOLVED = 'agent.ask.resolved';
 export const SYSTEM_EXCEPTION = 'system.exception';
 export const SYSTEM_RESTART_REQUESTED = 'system.restart.requested';
 export const SYSTEM_RESTART_COMPLETED = 'system.restart.completed';
+export const SYSTEM_RESTARTED = 'system.restarted';
 // Installation credentials asked of the operator (src/capabilities/secret-requests.ts):
 // a request opened — the one-time link exists, the bell of the console
 // shows it until the values land — and the values landed (sanitized: field
@@ -90,6 +91,9 @@ const CANONICAL_TYPES: ReadonlySet<string> = new Set([
   // and the completion the fresh process reports to the requester.
   SYSTEM_RESTART_REQUESTED,
   SYSTEM_RESTART_COMPLETED,
+  // Every boot tells each active thread run on turns that the app restarted
+  // (no author thread, addressed to the thread): the event is what wakes it.
+  SYSTEM_RESTARTED,
   // A scheduled task firing: written by the schedule heart (actor system,
   // no author thread) and addressed to the workspace's main thread — the
   // coordinator interprets the content.

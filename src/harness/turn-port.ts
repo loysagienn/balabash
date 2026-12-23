@@ -5,7 +5,7 @@
 // port serves a live turn, a prewarm ping and the showcase
 // (scripts/render-context.ts): the head must agree byte for byte among them.
 
-import type { AgentPassport } from '../core/contract.ts';
+import type { AgentPassport, TurnAgentSpec } from '../core/contract.ts';
 import { createCatalogPort } from './catalog-port.ts';
 import { getLlmBackend } from './openai/backend.ts';
 import type { CatalogOpeningContext, FunctionCall, FunctionDefinition } from './turn-contract.ts';
@@ -45,12 +45,12 @@ const END_TURN_FUNCTION: FunctionDefinition = {
 // and the role's instructions around the turn contract paragraph.
 export type TurnPortAgent = {
   passport: AgentPassport;
-  instructions: (turnContract: string) => string;
+  turns: Pick<TurnAgentSpec, 'instructions'>;
 };
 
 export async function createTurnPort(agent: TurnPortAgent, workspaceId: string, threadId: string) {
   const backend = getLlmBackend().kind;
-  const instructions = agent.instructions(TURN_CONTRACTS[backend === 'anthropic' ? 'text-and-tools' : 'function-calls']) +
+  const instructions = agent.turns.instructions(TURN_CONTRACTS[backend === 'anthropic' ? 'text-and-tools' : 'function-calls']) +
     (backend === 'openai-compatible' ? '\n\n' + COMPATIBLE_RULE : '');
   const port = await createCatalogPort(agent.passport, workspaceId, threadId, backend === 'openai-compatible' ? 'root-functions' : 'function');
   const head = { instructions: instructions + '\n\n' + port.instructions, tools: port.tools };
