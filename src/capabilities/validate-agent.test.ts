@@ -1,8 +1,8 @@
 // The declaration of an agent that runs on turns (sdk 'llm', `turns` in
 // place of `session`) as validate-agent.ts checks it at boot: the whole
 // turns block is required and typed, a session agent's keys do not mix
-// with it, and a setting read from the configuration is read here once —
-// a getter that throws fails the load.
+// with it, and a setting declared as a getter is the configuration's: the
+// load does not read it.
 //
 // Run: npm test  (node:test, native type stripping — no build needed).
 
@@ -39,8 +39,9 @@ test('an agent that runs on turns is a declaration with sdk llm and a whole turn
 
   assert.equal(declaration.sdk, 'llm');
   assert.ok('turns' in declaration && declaration.turns.model === 'probe-model');
-  // A fallback model is a name; settings may be getters over the configuration.
-  assert.ok(load(agent({ turns: { ...turns(), fallbackModel: 'spare', get model() { return 'from-config'; } } })));
+  // A fallback model is a name. A setting may be a getter over the configuration:
+  // the load does not read it, so a catalog loads whatever the environment holds.
+  assert.ok(load(agent({ turns: { ...turns(), fallbackModel: 'spare', get model(): string { throw new Error('MAIN_MODEL is not set'); } } })));
 });
 
 test('the kinds do not mix: turns without sdk llm, a session or resumable with it', () => {
@@ -54,15 +55,14 @@ test('every field of turns is required and typed', () => {
   const bad = (patch: Record<string, unknown>, error: RegExp) => assert.throws(() => load(agent({ turns: { ...turns(), ...patch } })), error);
 
   assert.throws(() => load(agent({ turns: undefined })), /agent\.turns must be an object/);
+  assert.throws(() => load(agent({ turns: { model: 'm' } })), /agent\.turns lacks: instructions, fallbackModel, effort, transcript, limits, keepaliveWindowMs, status/);
   bad({ extra: 1 }, /agent\.turns has unknown keys: extra/);
   bad({ instructions: 'text' }, /instructions and agent\.turns\.status must be functions/);
-  bad({ status: undefined }, /instructions and agent\.turns\.status must be functions/);
+  bad({ status: 'text' }, /instructions and agent\.turns\.status must be functions/);
   bad({ model: '' }, /agent\.turns\.model must be a non-empty string/);
-  bad({ fallbackModel: undefined }, /agent\.turns\.fallbackModel must be a non-empty string or null/);
+  bad({ fallbackModel: '' }, /agent\.turns\.fallbackModel must be a non-empty string or null/);
   bad({ effort: 'extreme' }, /agent\.turns\.effort must be one of/);
   bad({ transcript: { charLimit: 50_000, maxTotalChars: 0, historyLimit: 400 } }, /agent\.turns\.transcript must give/);
   bad({ limits: { maxIterations: 16 } }, /agent\.turns\.limits must give/);
   bad({ keepaliveWindowMs: -1 }, /agent\.turns\.keepaliveWindowMs must be a non-negative number/);
-  // A setting the configuration lacks fails the load, not the first turn.
-  bad({ get model(): string { throw new Error('MAIN_MODEL is not set'); } }, /MAIN_MODEL is not set/);
 });

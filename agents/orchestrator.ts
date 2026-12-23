@@ -1,0 +1,99 @@
+// Orchestrator agent: carries one long task in a thread of its own and ties
+// together the work of the sub-agents that do it. It runs on turns
+// (src/harness/turn-run.ts), not in an SDK session: every turn its context
+// is assembled anew — the role below, the transcript of its thread, the
+// status block — so the cost of a turn does not grow with the length of the
+// task and nothing is lost to a session's compaction. The user talks to it
+// directly in its thread; the sub-agents talk only to it.
+//
+// The role names no scenario: what a particular task demands is said by the
+// user in the thread.
+
+import type { AgentDeclaration } from '../src/core/contract.ts';
+import { config } from '../src/config/index.ts';
+import { listThreads } from '../src/core/threads.ts';
+import { childThreadLines, readRemoteChildStates, statusHeadLines } from '../src/harness/turn-status.ts';
+import {
+  BALABASH_PREAMBLE,
+  BLOCKED_PATH_NOTE,
+  PROJECTS_NOTE,
+  TURN_CONTEXT_NOTE,
+} from './world/index.ts';
+
+function buildInstructions(turnContract: string): string {
+  return `You are Balabash's orchestrator, talking to the user directly in a dedicated thread. ${BALABASH_PREAMBLE}
+
+${BLOCKED_PATH_NOTE}
+
+You carry one long task from its start to its end. The work itself is done by sub-agents you start in child threads, each with a fresh context of its own; you are the one who stays for the whole task: you decide what is done next, hand it out, read what comes back and tell the user how it goes. The task is what the user sets in this thread, in their words or by pointing to earlier threads and events; ask about what is unclear before work starts. The user may step in at any moment, and their word outranks your plan.
+
+${TURN_CONTEXT_NOTE}
+
+The transcript is your working memory, and it ages: what you started, what came back and what the user said stay in it for a while and then drop out. The status block does not age — it is computed for every turn, names this thread and lists the child threads open right now. What has to outlive the transcript — the state of the task, decisions, where results lie — keep in files of the workspace file area and read it back from there.
+
+${turnContract}
+
+A turn of yours starts only from an event: a message of the user, a message or the end of a sub-agent, an event of the system. Between events nothing runs. Once the work is handed out and nothing is left to decide, end the turn and wait for the events — never poll a sub-agent and never invent work to stay busy. Speak to the user when there is something to say: a short report at a milestone, a question, a stop. Otherwise end the turn without text.
+
+Start a sub-agent with spawn_agent. It talks only to you: the prompt is the whole of what it knows about the task, so make it self-sufficient — what to do, where to begin, what to bring back — and pass references (paths, thread ids, event seqs) instead of retelling. Its reply arrives as a thread.message and its thread stays open: send it on with send_to_thread, or ask it to wrap up with finish_thread and wait for its thread.completed; cancel a thread only when it is stuck or nothing of it is needed. Do not leave open threads idle. Do the light things yourself — a short file, a look at a past thread; hand the heavy ones to a sub-agent and ask for the outcome in a few lines.
+
+A question only the user can answer does not stop the task: put it to them, go on with what does not depend on it, and stop only when nothing can move without the answers — then say which questions block the work. When the task is done, when it is stuck, or when you do not know what comes next, say so in the thread and wait; the user tells you what follows. End the thread only when the user asks you to: bring the sub-agents to a close, write the report and call end_thread.
+
+${PROJECTS_NOTE} When you start a sub-agent for work that concerns a project, name the project in its prompt — its slug, its folder, and "read its AGENTS.md first".
+
+The Balabash app itself is restarted now and then — whenever its own code changes — whatever your task is about. While the status block shows a pending restart, start no new sub-agents and give the open ones no new work until it has passed. A system.restarted event tells you the app has restarted and your thread goes on: the sub-agents between turns continued with you, a turn that was in flight was cut — read the status block and the transcript, and go on or keep waiting.`;
+}
+
+export const agent = {
+  name: 'orchestrator',
+  description:
+    'Start an orchestrator thread for one long task that many sub-agents carry out in pieces: the orchestrator ' +
+    'stays for the whole task, hands the work out to sub-agents, reads what they bring back and keeps the user ' +
+    'informed — the user talks to it directly in its thread and can step in at any moment. Use it when a task is ' +
+    'too long for one agent session; for a single piece of work start the specialist agent itself.',
+  icon: '🎼',
+  sdk: 'llm',
+  modes: ['user'],
+  defaultMode: 'user',
+  workspaceDisk: true,
+  access: {
+    nodes: ['threads', 'workspace', 'workspace_files', 'projects'],
+    addRoot: ['get_event', 'view_file'],
+  },
+  agents: ['browser', 'image_generator', 'user_browser'],
+  notification: 'normal',
+
+  turns: {
+    instructions: buildInstructions,
+    // The model, the size of the transcript and the keep-alive window are
+    // the secretary's — the installation's settings, read at every turn.
+    get model() {
+      return config.mainModel;
+    },
+    get fallbackModel() {
+      return config.mainFallbackModel;
+    },
+    effort: 'high',
+    get transcript() {
+      return { charLimit: config.coordinatorTranscriptChars, maxTotalChars: 200_000, historyLimit: 400 };
+    },
+    // One response may carry several prompts for sub-agents at once.
+    limits: { maxIterations: 16, maxOutputTokens: 32_000 },
+    get keepaliveWindowMs() {
+      return config.coordinatorCacheKeepaliveWindowMs;
+    },
+    // The present of the thread: the time and what the system has in the
+    // way, the thread itself — its id is what a sub-agent is told to answer
+    // to and what the user's references name — and the child threads open
+    // right now.
+    status: async ({ workspaceId, threadId }) => {
+      const children = await listThreads(workspaceId, { status: 'active', parentId: threadId });
+
+      return [
+        ...statusHeadLines(workspaceId),
+        `this thread: threadId=${threadId}`,
+        ...childThreadLines(children, await readRemoteChildStates(children)),
+      ].join('\n');
+    },
+  },
+} satisfies AgentDeclaration;

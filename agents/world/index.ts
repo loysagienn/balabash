@@ -23,4 +23,5 @@ export {
   USER_BROWSER_SESSION_ENDED_NOTE,
 } from './session-resume.ts';
 export { THREAD_DIALOGUE_NOTE } from './thread-dialogue.ts';
+export { TURN_CONTEXT_NOTE } from './turn-context.ts';
 export { WORKBENCH_NOTE } from './workbench.ts';

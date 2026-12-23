@@ -30,6 +30,7 @@ import { declaredNodes, getAgents, isRemoteAgent, isTurnAgent, startable } from 
 import { installationNamesFor } from '../tree/index.ts';
 import { coordinator } from '../../agents/access.ts';
 import { DEFAULT_EFFORT } from '../harness/default-effort.ts';
+import { getLlmBackend } from '../harness/openai/backend.ts';
 import { config } from '../config/index.ts';
 import type { RemoteAgentDeclaration, SessionAgentDeclaration, TurnAgentDeclaration } from '../core/contract.ts';
 import type { AgentView, ConnectionView, MeResponse, ServiceView, SnapshotResponse, TaskView, SystemLogKind, SystemLogResponse } from './contract.ts';
@@ -217,6 +218,12 @@ function agentView(agent: SessionAgentDeclaration, lastModel: string | null): Ag
   };
 }
 
+// The engine of an agent that runs on turns: the API of the installation's
+// LLM backend its turns go to.
+function turnEngine(): 'openai' | 'anthropic' {
+  return getLlmBackend().kind === 'anthropic' ? 'anthropic' : 'openai';
+}
+
 // An agent run on turns: its model and effort are its declaration's, and it
 // journals no SDK session.
 function turnAgentView(agent: TurnAgentDeclaration): AgentView {
@@ -224,7 +231,7 @@ function turnAgentView(agent: TurnAgentDeclaration): AgentView {
     name: agent.name,
     description: agent.description,
     icon: agent.icon ?? null,
-    sdk: 'openai',
+    sdk: turnEngine(),
     nodes: [...declaredNodes(agent), ...installationNamesFor(agent)],
     agents: startable(agent.name).map(child => child.name),
     modes: agent.modes,
@@ -243,7 +250,7 @@ function coordinatorView(): AgentView {
     name: coordinator.name,
     description: coordinator.description,
     icon: null,
-    sdk: 'openai',
+    sdk: turnEngine(),
     nodes: [...declaredNodes(coordinator), ...installationNamesFor(coordinator)],
     agents: startable(coordinator.name).map(agent => agent.name),
     modes: coordinator.modes,

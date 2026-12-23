@@ -60,19 +60,41 @@ function isPositiveInteger(value: unknown): boolean {
   return typeof value === 'number' && Number.isInteger(value) && value > 0;
 }
 
-// The turns of an agent that runs on turns (TurnAgentSpec). The values are
-// read here once, so a setting that comes from the configuration (a getter)
-// fails the boot when the configuration lacks it.
-function checkTurns(turns: unknown, filename: string): void {
-  if (!isObject(turns)) {
+// The turns of an agent that runs on turns (TurnAgentSpec). A setting
+// declared as a getter comes from the installation's configuration, which
+// checks it when it is read (src/config): it is not read here — the load of
+// the catalog does not depend on the environment — so only what the
+// declaration states itself is checked.
+function checkTurns(declared: unknown, filename: string): void {
+  if (!isObject(declared)) {
     throw new Error(`${filename} agent.turns must be an object`);
   }
 
-  const unknownKeys = Object.keys(turns).filter(key => !TURNS_KEYS.has(key));
+  const unknownKeys = Object.keys(declared).filter(key => !TURNS_KEYS.has(key));
 
   if (unknownKeys.length) {
     throw new Error(`${filename} agent.turns has unknown keys: ${unknownKeys.join(', ')}`);
   }
+
+  const missing = [...TURNS_KEYS].filter(key => !(key in declared));
+
+  if (missing.length) {
+    throw new Error(`${filename} agent.turns lacks: ${missing.join(', ')}`);
+  }
+
+  const stated = (key: string): boolean => Object.getOwnPropertyDescriptor(declared, key)?.get === undefined;
+  // The stated values; a getter's place reads as a value that passes.
+  const turns: Record<string, unknown> = {
+    instructions: () => '',
+    status: () => '',
+    model: 'configured',
+    fallbackModel: null,
+    effort: 'high',
+    transcript: { charLimit: 1, maxTotalChars: 1, historyLimit: 1 },
+    limits: { maxIterations: 1, maxOutputTokens: 1 },
+    keepaliveWindowMs: 0,
+    ...Object.fromEntries([...TURNS_KEYS].filter(stated).map(key => [key, declared[key]])),
+  };
 
   if (typeof turns.instructions !== 'function' || typeof turns.status !== 'function') {
     throw new Error(`${filename} agent.turns.instructions and agent.turns.status must be functions`);
