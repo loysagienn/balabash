@@ -142,7 +142,7 @@ export const config = {
 
   // Prompt-cache keep-alive window of the coordinator, minutes after the last
   // turn during which the thread's cached prefix is kept warm with prewarm
-  // pings (see coordinator/index.ts). 0 disables. Default 6h: with ~75k
+  // pings (see harness/turn-run.ts). 0 disables. Default 6h: with ~75k
   // prefixes a ping costs ~1/12 of a cold write, and the pauses between the
   // user's turns rarely exceed a working half-day.
   get coordinatorCacheKeepaliveWindowMs(): number {

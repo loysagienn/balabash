@@ -1,12 +1,14 @@
-// The provider-neutral contract of one model turn of the coordinator (§8.1):
-// what the coordinator hands a backend driver and what comes back. Two
+// The provider-neutral contract of one model turn (§8.1): what the run of
+// turns (turn-run.ts) hands a backend driver and what comes back. Two
 // drivers implement it — src/harness/openai/turn.ts (the Responses API, for
 // the 'openai' and 'openai-compatible' backends) and
 // src/harness/anthropic/turn.ts (the Messages API); turn-driver.ts picks one
 // by the configured backend. Nothing here names a provider's wire shapes.
 
-// A tool the model may call: the one definition shape of the coordinator's
-// port, serialized per driver. Catalog functions allow omitted optional
+import type { EffortLevel } from '../core/contract.ts';
+
+// A tool the model may call: the one definition shape of the turn port
+// (turn-port.ts), serialized per driver. Catalog functions allow omitted optional
 // fields and validate them when called.
 export type FunctionDefinition = {
   type: 'function';
@@ -64,14 +66,17 @@ export type TurnPrompt = {
 export type PrewarmPrompt = Pick<TurnPrompt, 'chunks' | 'cacheKey' | 'openings'>;
 
 // The request parameters shared by every call of a thread: the prompt-cache
-// prefix depends on them (model, instructions, tools), so turns and prewarm
-// pings must agree byte for byte.
+// prefix depends on them (model, instructions, tools, effort), so turns and
+// prewarm pings must agree byte for byte.
 export type RequestHead = {
   model: string;
   instructions: string;
   tools: FunctionDefinition[];
   // Declared in the request but loaded into context only by a reference.
   deferredTools?: FunctionDefinition[];
+  // Reasoning effort of the agent's turns, where the backend takes one (the
+  // Anthropic driver's output_config.effort).
+  effort: EffortLevel;
 };
 
 // The telemetry context of a turn's requests (llm_requests rows).
@@ -91,7 +96,14 @@ export type TurnOutcome = {
   firstResponseId: string;
 };
 
-// A turn that never ends is a model looping on itself (sending message
-// after message, re-spawning); the cap turns it into a journaled failure
-// (the coordinator journals a thrown turn as system.exception).
-export const MAX_TURN_ITERATIONS = 16;
+// The bounds of one turn, set by the agent the turn belongs to. A turn that
+// never ends is a model looping on itself (sending message after message,
+// re-spawning): past maxIterations requests it is a failure. maxOutputTokens
+// is the room for the thinking and the tool calls of one response, where the
+// backend takes a limit (Anthropic's max_tokens); a response cut there is a
+// failure too (its tool inputs may be truncated), not a retry point. The run
+// journals a thrown turn as system.exception.
+export type TurnLimits = {
+  maxIterations: number;
+  maxOutputTokens: number;
+};

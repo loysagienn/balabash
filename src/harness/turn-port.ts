@@ -1,0 +1,74 @@
+// The port of an agent that runs on turns (turn-run.ts): the head of its
+// requests — the role's instructions with the turn contract of the
+// configured backend and the catalog's own instructions, the tools of the
+// agent's grant — and the dispatcher of the calls the model makes. The same
+// port serves a live turn, a prewarm ping and the showcase
+// (scripts/render-context.ts): the head must agree byte for byte among them.
+
+import type { AgentPassport } from '../core/contract.ts';
+import { createCatalogPort } from './catalog-port.ts';
+import { getLlmBackend } from './openai/backend.ts';
+import type { CatalogOpeningContext, FunctionCall, FunctionDefinition } from './turn-contract.ts';
+
+// The turn contract paragraph differs by backend driver (turn-driver.ts):
+// over the Responses API the model is forced to call functions and ends the
+// turn with do_nothing; over the Messages API the model may answer in text —
+// delivered to the user as its message — and the turn ends when it stops
+// calling tools. A role's instructions take the paragraph of the configured
+// backend and place it among their own.
+const TURN_CONTRACTS = {
+  'function-calls':
+    'Use function calls for every response. Send user-facing text in the user’s language through send_message. After each result, continue with any calls the newest events require. Call do_nothing when you have handled them, including when they require no action.',
+  'text-and-tools':
+    'Use tool calls until you have handled the newest events. Any plain text you write is sent to the user immediately, including text alongside tool calls. Reply in the user’s language. Use send_message only to send files. The turn ends when you answer without tool calls. If nothing needs saying, end without text.',
+} as const;
+
+const COMPATIBLE_RULE = 'For example, to say "Hello", call send_message with {"text":"Hello"}. To end the turn, call do_nothing with {}.';
+
+// The Responses API ends its turn with this protocol function.
+const END_TURN_FUNCTION: FunctionDefinition = {
+  type: 'function',
+  name: 'do_nothing',
+  description:
+    'End your turn: nothing more to do for the newest events. Call it as the last call, once every other ' +
+    'call of this turn has returned — or right away when the newest events need no action at all.',
+  strict: true,
+  parameters: {
+    type: 'object',
+    properties: {},
+    required: [],
+    additionalProperties: false,
+  },
+};
+
+// What the port needs of the agent: the passport its grant is computed for,
+// and the role's instructions around the turn contract paragraph.
+export type TurnPortAgent = {
+  passport: AgentPassport;
+  instructions: (turnContract: string) => string;
+};
+
+export async function createTurnPort(agent: TurnPortAgent, workspaceId: string, threadId: string) {
+  const backend = getLlmBackend().kind;
+  const instructions = agent.instructions(TURN_CONTRACTS[backend === 'anthropic' ? 'text-and-tools' : 'function-calls']) +
+    (backend === 'openai-compatible' ? '\n\n' + COMPATIBLE_RULE : '');
+  const port = await createCatalogPort(agent.passport, workspaceId, threadId, backend === 'openai-compatible' ? 'root-functions' : 'function');
+  const head = { instructions: instructions + '\n\n' + port.instructions, tools: port.tools };
+  if (backend === 'anthropic') {
+    return {
+      head: { ...head, deferredTools: port.capabilityDefinitions() },
+      grantKey: port.grantKey,
+      sampleOpenings: port.sampleOpenings,
+      dispatch: port.dispatch,
+    };
+  }
+  return {
+    head: { ...head, tools: [...port.tools, END_TURN_FUNCTION] },
+    sampleOpenings: port.sampleOpenings,
+    grantKey: port.grantKey,
+    dispatch: (call: FunctionCall, openings: CatalogOpeningContext) =>
+      call.name === END_TURN_FUNCTION.name
+        ? { kind: 'end' as const }
+        : port.dispatch(call, openings),
+  };
+}

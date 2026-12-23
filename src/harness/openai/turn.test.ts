@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { Response, ResponseCreateParamsNonStreaming } from 'openai/resources/responses/responses';
-import { MAX_TURN_ITERATIONS, runTurn } from './turn.ts';
+import { runTurn } from './turn.ts';
 import type { DispatchResult, FunctionCall, TurnClient } from './turn.ts';
 
 type Call = { name: string; callId?: string; args?: string };
@@ -38,10 +38,12 @@ function makeClient(script: Call[][]) {
 }
 
 const metrics = { measure: <T>(fn: () => Promise<T>) => fn() } as unknown as Parameters<typeof runTurn>[0]['metrics'];
-const head: Pick<Parameters<typeof runTurn>[0], 'model' | 'instructions' | 'tools' | 'prompt'> = {
+const limits = { maxIterations: 16 };
+const head: Pick<Parameters<typeof runTurn>[0], 'model' | 'instructions' | 'tools' | 'limits' | 'prompt'> = {
   model: 'm',
   instructions: 'i',
   tools: [],
+  limits,
   prompt: { chunks: ['hello'], statusText: 'status', cacheKey: 'k' },
 };
 const stateful = { kind: 'openai' as const, baseUrl: null, statefulTurns: true, promptCache: 'explicit' as const, promptCacheTtlMs: 30 * 60 * 1000 };
@@ -151,7 +153,7 @@ describe('runTurn', () => {
   });
 
   it('fails loudly when the model never ends the turn', async () => {
-    const script = Array.from({ length: MAX_TURN_ITERATIONS + 1 }, () => [{ name: 'send_message' }]);
+    const script = Array.from({ length: limits.maxIterations + 1 }, () => [{ name: 'send_message' }]);
     const { client, requests } = makeClient(script);
     const { dispatch } = dispatcher({ send_message: { kind: 'catalog', text: 'null' } });
 
@@ -159,7 +161,7 @@ describe('runTurn', () => {
       runTurn({ ...head, metrics, dispatch, deps: { client, backend: stateful } }),
       /did not end within 16 iterations/,
     );
-    assert.equal(requests.length, MAX_TURN_ITERATIONS);
+    assert.equal(requests.length, limits.maxIterations);
   });
 
   it('rejects a response without function calls', async () => {

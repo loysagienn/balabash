@@ -3,8 +3,8 @@
 // (OpenAI's explicit cache, Anthropic's cache_control breakpoints — the
 // turn drivers render the chunks into their wire shapes). Port of v1
 // runner/prompt-builder generalized per THREAD (§8.1): state and cache key
-// are keyed by threadId, which makes the builder reusable by any future
-// non-SDK agent, not only the coordinator.
+// are keyed by threadId, so the builder serves every thread that runs on
+// turns (turn-run.ts); the sizes of the transcript are the thread's agent's.
 //
 // The cache works at breakpoints: the one at the latest transcript chunk,
 // and tools+instructions form an atomic head — any byte change there
@@ -22,27 +22,31 @@
 // turn. State lives in process memory only; a restart is just a reset.
 
 import crypto from 'node:crypto';
-import { config } from '../../config/index.ts';
 import type { CatalogOpeningContext, PrewarmPrompt, TurnPrompt } from '../turn-contract.ts';
 import { getLlmBackend } from './backend.ts';
 import { buildTranscript } from './transcript.ts';
 
 type PromptEvent = Parameters<typeof buildTranscript>[0][number] & { seq: bigint };
 
-// Accumulated chunk budget. On overflow the next turn rebuilds the
-// transcript from scratch (which is itself bounded by the transcript's own
-// char budget), so the cycle is: rebuild → grow → reset.
-const MAX_TOTAL_CHARS = 200_000;
-
-// The transcript budget of a rebuild (and of every turn on a backend with an
-// automatic prompt cache, see buildTurnPrompt).
-const transcriptOptions = () => ({ charLimit: config.coordinatorTranscriptChars });
+// The transcript of one agent's thread, as its prompt carries it.
+export type PromptTranscript = {
+  // The agent the thread belongs to: its own events are ambient in the
+  // transcript (transcript.ts).
+  self: string;
+  // The transcript budget of a rebuild (and of every turn on a backend with
+  // an automatic prompt cache, see buildTurnPrompt), in chars.
+  charLimit: number;
+  // Accumulated chunk budget, in chars. On overflow the next turn rebuilds
+  // the transcript from scratch (which is itself bounded by charLimit), so
+  // the cycle is: rebuild → grow → reset.
+  maxTotalChars: number;
+};
 
 // Lifetime of a cached prefix: the backend's (backend.ts — 30 minutes on
 // OpenAI, 1 hour on Anthropic). Once the prefix is cold, appending is
 // strictly worse than resetting: the accumulated fat chunks would be resent
 // at the full write rate, while a rebuild sends the compact fresh transcript
-// for the same price. The coordinator keeps the prefix warm across pauses
+// for the same price. The run keeps the prefix warm across pauses
 // with prewarm pings (markPromptStateWarm), which is what makes appending
 // after a long pause legitimate.
 const promptCacheTtlMs = () => getLlmBackend().promptCacheTtlMs;
@@ -68,6 +72,7 @@ type BuildTurnPromptOptions = {
   // True when the snapshot hit the history limit: older thread events exist
   // beyond its start, so coverage continuity cannot be assumed.
   snapshotFull: boolean;
+  transcript: PromptTranscript;
   model: string;
   instructions: string;
   // Final serialized tool definitions — hashed as bytes: the cache prefix
@@ -109,14 +114,17 @@ export function buildTurnPrompt({
   events,
   lastSeq,
   snapshotFull,
+  transcript,
   statusText,
   ...head
 }: BuildTurnPromptOptions): TurnPrompt | null {
+  const transcriptOptions = { charLimit: transcript.charLimit, self: transcript.self };
+
   // Rebuild from the log on each stateless turn. Only the first request
   // starts with the same tool list across turns with an unchanged grant.
   // Later requests also carry the capabilities opened during this turn.
   if (getLlmBackend().promptCache !== 'explicit') {
-    const { text } = buildTranscript(events, transcriptOptions());
+    const { text } = buildTranscript(events, transcriptOptions);
 
     return text ? toPrompt([text], statusText, threadId) : null;
   }
@@ -130,14 +138,14 @@ export function buildTurnPrompt({
   const covers = Boolean(state) && (!snapshotFull || (events.length > 0 && events[0]!.seq <= state!.lastSeq));
   const fresh = Boolean(state) && isWarm(state!);
 
-  if (state && state.headHash === headHash && state.totalChars <= MAX_TOTAL_CHARS && covers && fresh) {
+  if (state && state.headHash === headHash && state.totalChars <= transcript.maxTotalChars && covers && fresh) {
     const newEvents = events.filter(event => event.seq > state.lastSeq);
 
     if (!newEvents.length) {
       return null;
     }
 
-    const { text, dropped } = buildTranscript(newEvents, transcriptOptions());
+    const { text, dropped } = buildTranscript(newEvents, transcriptOptions);
 
     // dropped means even the fresh slice alone overflows the transcript
     // budget — only a full rebuild handles that correctly.
@@ -155,7 +163,7 @@ export function buildTurnPrompt({
     }
   }
 
-  const { text } = buildTranscript(events, transcriptOptions());
+  const { text } = buildTranscript(events, transcriptOptions);
 
   if (!text) {
     states.delete(threadId);

@@ -1,4 +1,5 @@
-// The transcript: turns a slice of the event log into the coordinator prompt.
+// The transcript: turns a slice of a thread's event log into the prompt of
+// the agent that runs the thread on turns (the secretary's main thread).
 // Port of the legacy runner/transcript with new renderers: canonical
 // thread-aware types, "who speaks" from the envelope actor and the identity
 // in payload. The send-pair collapse and agentRunId machinery of the legacy
@@ -469,15 +470,15 @@ type RenderedEvent = {
 // Builds the envelope and the event fields without truncation; null — the
 // event stays out of the transcript. Truncation is applied separately, once
 // the event's position among the included ones is known.
-function renderEvent(event: TranscriptEvent): RenderedEvent | null {
+function renderEvent(event: TranscriptEvent, self: string | undefined): RenderedEvent | null {
   const renderer = renderers[event.type];
   const envelope: JsonObject = {
     seq: Number(event.seq),
     type: event.type,
-    // The secretary's own actions are ambient. A task acts independently in
+    // The reader's own actions are ambient. A task acts independently in
     // the same thread; keep its identity even on a condensed message or birth.
     ...(event.task ? { actor: 'task', task: event.task } : {}),
-    ...(event.actor === 'agent' && event.agentName && event.agentName !== 'coordinator'
+    ...(event.actor === 'agent' && event.agentName && event.agentName !== self
       ? { agent: event.agentName }
       : {}),
   };
@@ -575,13 +576,18 @@ export type Transcript = {
 };
 
 export type TranscriptOptions = {
-  // Overrides TRANSCRIPT_CHAR_LIMIT (the coordinator's budget is configured).
+  // Overrides TRANSCRIPT_CHAR_LIMIT (the budget of the agent the transcript
+  // is built for).
   charLimit?: number;
+  // The agent the transcript is built for: its own events carry no `agent`
+  // field, everyone else's name their author. Without one every agent's
+  // event names its author.
+  self?: string;
 };
 
 export function buildTranscript(events: TranscriptEvent[], options: TranscriptOptions = {}): Transcript {
   const charLimit = options.charLimit ?? TRANSCRIPT_CHAR_LIMIT;
-  const rendered = events.map(renderEvent).filter(item => item !== null);
+  const rendered = events.map(event => renderEvent(event, options.self)).filter(item => item !== null);
 
   const lines = rendered.map((item, index) => ({
     at: item.at,

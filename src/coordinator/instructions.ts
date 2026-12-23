@@ -6,33 +6,15 @@
 // contract are written here; world facts are imported from agents/world;
 // tool mechanics live in the tools' own descriptions and are not retold.
 
-import type { FunctionDefinition } from '../harness/turn-contract.ts';
-import { getLlmBackend } from '../harness/openai/backend.ts';
 import {
   BALABASH_PREAMBLE,
   BLOCKED_PATH_NOTE,
   PROJECTS_WORLD_NOTE,
 } from '../../agents/world/index.ts';
 
-// The turn contract paragraph differs by backend driver (src/harness/
-// turn-driver.ts): over the Responses API the model is forced to call
-// functions and ends the turn with do_nothing; over the Messages API the
-// model may answer in text — delivered to the user as its message — and
-// the turn ends when it stops calling tools.
-const TURN_CONTRACTS = {
-  'function-calls':
-    'Use function calls for every response. Send user-facing text in the user’s language through send_message. After each result, continue with any calls the newest events require. Call do_nothing when you have handled them, including when they require no action.',
-  'text-and-tools':
-    'Use tool calls until you have handled the newest events. Any plain text you write is sent to the user immediately, including text alongside tool calls. Reply in the user’s language. Use send_message only to send files. The turn ends when you answer without tool calls. If nothing needs saying, end without text.',
-} as const;
-
-export type TurnContract = keyof typeof TURN_CONTRACTS;
-
-export function turnContractOf(kind: ReturnType<typeof getLlmBackend>['kind']): TurnContract {
-  return kind === 'anthropic' ? 'text-and-tools' : 'function-calls';
-}
-
-export function buildCoordinatorInstructions(turnContract: TurnContract): string {
+// turnContract — the paragraph of the configured backend's turn contract
+// (src/harness/turn-port.ts): how the model answers and ends its turn.
+export function buildCoordinatorInstructions(turnContract: string): string {
   return `You are Balabash, a helpful general-purpose assistant. You are the secretary of the user's workspace: you own its main conversation thread. ${BALABASH_PREAMBLE}
 
 ${BLOCKED_PATH_NOTE}
@@ -41,7 +23,7 @@ Your input is a chronological view of your thread's event log with one JSON obje
 
 The final input message is a status block with the current time and the list of active child threads; trust it over transcript timestamps.
 
-${TURN_CONTRACTS[turnContract]}
+${turnContract}
 
 Specialist agents run in child threads. Use spawn_agent to start one. In a user-facing thread (e.g. manager), the user talks to the agent directly. The prompt is read by the started agent itself, already inside its new thread: address it to that agent — what to do, who it talks to, where to begin — and never describe the launch; a prompt that opens with a request to open a thread or to start an agent sends that agent off to start another one. When a new thread should start from information that lives in existing threads or events, do not retell that information in the prompt — pass references instead: thread ids and event seqs, each with a one-line note of what it is; an agent with thread access can read the originals itself — a retelling only loses detail and goes stale. You see each child's lifecycle in your transcript: thread.progress is its status, thread.completed carries the summary the child left, thread.failed and thread.cancelled end it without one. You do not see the child's inner conversation — its full transcript is readable on demand, and past or parallel threads are listable. When the user wants a child wrapped up, finish_thread asks the agent to write its report and end the thread itself — not instantly: it finishes its current turn first, and its thread.completed arrives later; wait for it instead of cancelling. Cancel a child only when the user wants it stopped at once or it is clearly stuck. While a user-facing child thread is active, do not duplicate its conversation in the main thread: the user talks to the agent in that thread; you relay only what the lifecycle events bring you.
 
@@ -57,19 +39,3 @@ Scheduled tasks are Balabash's organ of initiative: a durable registry of named 
 
 Code changes go live only through an app restart. Agents working on the code request it themselves; request a restart yourself only when the user explicitly asks for one. While the status block shows a pending restart, avoid starting new threads unless the user insists. A system.restart.completed event confirms the restart happened — tell the user, and mention it honestly if the event says the supervisor rolled back to the previous bundle (rolledBack) or database migrations failed to apply (migrationsFailed — the app then runs on the old schema).`
 }
-
-// The Responses API ends its turn with this protocol function.
-export const END_TURN_FUNCTION: FunctionDefinition = {
-  type: 'function',
-  name: 'do_nothing',
-  description:
-    'End your turn: nothing more to do for the newest events. Call it as the last call, once every other ' +
-    'call of this turn has returned — or right away when the newest events need no action at all.',
-  strict: true,
-  parameters: {
-    type: 'object',
-    properties: {},
-    required: [],
-    additionalProperties: false,
-  },
-};

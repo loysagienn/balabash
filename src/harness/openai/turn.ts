@@ -23,15 +23,13 @@ import type {
   ResponseInput,
   ResponseInputItem,
 } from 'openai/resources/responses/responses';
-import { MAX_TURN_ITERATIONS } from '../turn-contract.ts';
-import type { DispatchResult, FunctionCall, PrewarmPrompt, RequestHead, TurnOutcome, TurnPrompt } from '../turn-contract.ts';
+import type { DispatchResult, FunctionCall, PrewarmPrompt, RequestHead, TurnLimits, TurnOutcome, TurnPrompt } from '../turn-contract.ts';
 import { getLlmBackend } from './backend.ts';
 import type { LlmBackend } from './backend.ts';
 import { getOpenaiClient } from './client.ts';
 import type { startLlmRequestMetrics } from './llm-metrics.ts';
 
 // The contract types, re-exported for the readers that knew them here.
-export { MAX_TURN_ITERATIONS } from '../turn-contract.ts';
 export type { DispatchResult, FunctionCall, FunctionDefinition, TurnOutcome } from '../turn-contract.ts';
 
 // Whether a turn failed because the backend could not serve the model: no
@@ -73,9 +71,10 @@ function toInput({ chunks, openings = [], statusText }: PrewarmPrompt & { status
 }
 
 // The request parameters shared by every call of a thread: the prompt-cache
-// prefix depends on them (model, instructions, tools, reasoning), so turns
-// and prewarm pings must agree byte for byte.
-function baseRequest({ model, instructions, tools }: RequestHead, input: ResponseInput): ResponseCreateParamsNonStreaming {
+// prefix depends on them (model, instructions, tools), so turns and prewarm
+// pings must agree byte for byte. The head's effort is not sent: the
+// Responses API request carries no reasoning setting.
+function baseRequest({ model, instructions, tools }: Pick<RequestHead, 'model' | 'instructions' | 'tools'>, input: ResponseInput): ResponseCreateParamsNonStreaming {
   return {
     model,
     instructions,
@@ -86,7 +85,9 @@ function baseRequest({ model, instructions, tools }: RequestHead, input: Respons
   };
 }
 
-type RunTurnOptions = RequestHead & {
+type RunTurnOptions = Omit<RequestHead, 'effort'> & {
+  // The response length is the server's: only the number of requests is bounded.
+  limits: Pick<TurnLimits, 'maxIterations'>;
   prompt: TurnPrompt;
   metrics: ReturnType<typeof startLlmRequestMetrics>;
   dispatch: (call: FunctionCall) => Promise<DispatchResult>;
@@ -126,6 +127,7 @@ export async function runTurn({
   model,
   instructions,
   tools,
+  limits,
   prompt,
   metrics,
   dispatch,
@@ -141,8 +143,8 @@ export async function runTurn({
   let firstResponseId: string | undefined;
 
   for (let iteration = 1; ; iteration += 1) {
-    if (iteration > MAX_TURN_ITERATIONS) {
-      throw new Error(`turn did not end within ${MAX_TURN_ITERATIONS} iterations (the model never called do_nothing)`);
+    if (iteration > limits.maxIterations) {
+      throw new Error(`turn did not end within ${limits.maxIterations} iterations (the model never called do_nothing)`);
     }
 
     const response = await metrics.measure(() =>
@@ -214,7 +216,7 @@ export async function runTurn({
   }
 }
 
-type PrewarmOptions = RequestHead & {
+type PrewarmOptions = Omit<RequestHead, 'effort'> & {
   prompt: PrewarmPrompt;
   client?: TurnClient;
   metrics: ReturnType<typeof startLlmRequestMetrics>;

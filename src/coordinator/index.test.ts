@@ -458,7 +458,7 @@ test('a warm prefix keeps its node guides and tool definitions until the grant c
   const port = await coordinatorPort(stand.workspaceId, threadId);
   const head = { threadId, ...port.head, model: 'model', grantKey: port.grantKey };
   const event = await said('open the catalog');
-  const snapshot = { events: [event], lastSeq: event.seq, snapshotFull: false, statusText: '' };
+  const snapshot = { events: [event], lastSeq: event.seq, snapshotFull: false, statusText: '', transcript: { self: 'coordinator', charLimit: 50_000, maxTotalChars: 200_000 } };
   resetPromptState(threadId);
   assert.ok(buildTurnPrompt({ ...head, ...snapshot }));
   const describe = (name: string) => port.dispatch(

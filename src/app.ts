@@ -27,7 +27,8 @@ import { startFileAreaTotals } from './workspace/totals.ts';
 import { sweepProcessGroups } from './runtime/process-groups.ts';
 import { startTelemetry } from './runtime/telemetry.ts';
 import { startSessionCleanup } from './capabilities/session-cleanup.ts';
-import { createCoordinatorRun, hasActiveCoordinatorTurns, settleMainThreadStates } from './coordinator/index.ts';
+import { createCoordinatorRun, settleMainThreadStates } from './coordinator/index.ts';
+import { hasActiveTurns } from './harness/turn-run.ts';
 import { startWebServer } from './api/index.ts';
 import { startBrowserLink } from './browser-link/index.ts';
 import { startThreadRouter } from './runtime/router.ts';
@@ -241,7 +242,7 @@ await completePendingRestarts({ migrationsError });
 
 consumers.push(
   startRestartModule({
-    isBusy: hasActiveCoordinatorTurns,
+    isBusy: hasActiveTurns,
     // What runs outside any agent turn does not survive a restart — the runs
     // of programs with the calls and commands they started, a scheduled run
     // from the moment its task is taken until its outcome is journaled and

@@ -35,9 +35,14 @@ confidential from them.
   each action takes its data from the app's own layers; at its start the
   app tells the services these nodes declare to the connections layer.
   Installation nodes come from authored modules and MCP discovery (HTTP, stdio and claude.ai)),
-  `coordinator/` (the secretary: instructions and function definitions),
+  `coordinator/` (the secretary: its instructions, its settings and the
+  status block of the main thread — the first agent that runs on turns),
   `harness/` (the model backends: `claude-sdk/`, `codex-sdk/`, `openai/`,
-  `anthropic/`), `adapters/` (surfaces: `telegram/`, `ccr/`), `api/` (the
+  `anthropic/`; and Balabash's own harness for an agent without an SDK
+  session: `turn-run.ts`, the run of turns over the installation's LLM
+  backend — what such an agent declares, the wake loop, the prompt-cache
+  keep-alive — with its port `turn-port.ts`, the prompt builder and the
+  transcript in `openai/`), `adapters/` (surfaces: `telegram/`, `ccr/`), `api/` (the
   Koa web surface: `/api`, `/files`, the one-time links and the OAuth
   callback), `console/` (the web interface: a browser SPA, its own tsconfig,
   served by the core on `CONSOLE_DOMAIN` through `src/api/console.ts`),

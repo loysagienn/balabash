@@ -6,7 +6,7 @@
 //   (`any` returns 400), so the model may answer in text, and the turn ends
 //   when a response carries no tool calls (stop_reason end_turn). A text
 //   block in a response IS the model's message to the user — delivered
-//   through `deliverText` (the coordinator journals it as its agent.message,
+//   through `deliverText` (the run journals it as the agent's message,
 //   exactly what send_message does) before the response's tool calls are
 //   dispatched.
 // - Iterations are stateless: every request carries the whole conversation
@@ -25,22 +25,13 @@
 //   entry; the status after it is the one thing a ping leaves out.
 
 import type Anthropic from '@anthropic-ai/sdk';
-import type { EffortLevel } from '../../core/contract.ts';
-import { config } from '../../config/index.ts';
-import { MAX_TURN_ITERATIONS } from '../turn-contract.ts';
-import type { DispatchResult, FunctionCall, FunctionDefinition, PrewarmPrompt, RequestHead, TurnOutcome, TurnPrompt } from '../turn-contract.ts';
+import type { DispatchResult, FunctionCall, FunctionDefinition, PrewarmPrompt, RequestHead, TurnLimits, TurnOutcome, TurnPrompt } from '../turn-contract.ts';
 import { getAnthropicClient } from './client.ts';
 import { catalogBlocks, openingBlocks } from './content.ts';
 import type { startLlmRequestMetrics } from './llm-metrics.ts';
 
-// Room for the thinking and the tool calls of one response; a response cut
-// here is a failure (its tool inputs may be truncated), not a retry point.
-const MAX_OUTPUT_TOKENS = 16_000;
-
 // All breakpoints of the thread's prefix share a TTL.
 const CACHE_BREAKPOINT: Anthropic.CacheControlEphemeral = { type: 'ephemeral', ttl: '1h' };
-
-type Head = RequestHead & { effort: EffortLevel };
 
 // What the loop needs of the Anthropic client — the SDK client satisfies
 // it, a scripted fake in tests too.
@@ -90,11 +81,12 @@ function toMessages({ chunks, openings = [], statusText }: PrewarmPrompt & { sta
 // prefix depends on them (model, instructions, tools, effort), so turns and
 // prewarm pings must agree byte for byte. Thinking stays at the model's
 // own default (adaptive, always on for the current models), depth through
-// effort.
-function baseRequest({ model, instructions, tools, deferredTools = [], effort }: Head, messages: Anthropic.MessageParam[]): Anthropic.MessageCreateParamsNonStreaming {
+// effort. max_tokens is no part of the prefix: a turn sends its limit, a ping
+// zero.
+function baseRequest({ model, instructions, tools, deferredTools = [], effort }: RequestHead, maxTokens: number, messages: Anthropic.MessageParam[]): Anthropic.MessageCreateParamsNonStreaming {
   return {
     model,
-    max_tokens: MAX_OUTPUT_TOKENS,
+    max_tokens: maxTokens,
     system: [{ type: 'text', text: instructions, cache_control: CACHE_BREAKPOINT }],
     tools: [...tools.map(toTool), ...deferredTools.map(deferredTool)],
     tool_choice: { type: 'auto' },
@@ -104,16 +96,16 @@ function baseRequest({ model, instructions, tools, deferredTools = [], effort }:
 }
 
 type RunTurnOptions = RequestHead & {
+  limits: TurnLimits;
   prompt: TurnPrompt;
   metrics: ReturnType<typeof startLlmRequestMetrics>;
   dispatch: (call: FunctionCall) => Promise<DispatchResult>;
   // A text block of a response: the model's message to the user, delivered
   // before the tool calls of the same response are dispatched.
   deliverText: (text: string) => Promise<void>;
-  // Test seam: the client and the effort, the configured ones by default.
+  // Test seam: the client, the configured one by default.
   deps?: {
     client?: AnthropicTurnClient;
-    effort?: EffortLevel;
   };
 };
 
@@ -123,25 +115,25 @@ function describeStop(message: Anthropic.Message): string {
   return details ? `${message.stop_reason} (${details.category ?? 'uncategorized'}: ${details.explanation ?? 'no explanation'})` : String(message.stop_reason);
 }
 
-export async function runTurn({ model, instructions, tools, deferredTools, prompt, metrics, dispatch, deliverText, deps }: RunTurnOptions): Promise<TurnOutcome> {
+export async function runTurn({ model, instructions, tools, deferredTools, effort, limits, prompt, metrics, dispatch, deliverText, deps }: RunTurnOptions): Promise<TurnOutcome> {
   const client: AnthropicTurnClient = deps?.client ?? getAnthropicClient();
-  const head: Head = { model, instructions, tools, deferredTools, effort: deps?.effort ?? config.coordinatorEffort };
+  const head: RequestHead = { model, instructions, tools, deferredTools, effort };
 
   const messages: Anthropic.MessageParam[] = toMessages(prompt);
   let firstResponseId: string | undefined;
 
   for (let iteration = 1; ; iteration += 1) {
-    if (iteration > MAX_TURN_ITERATIONS) {
-      throw new Error(`turn did not end within ${MAX_TURN_ITERATIONS} iterations (the model kept calling tools)`);
+    if (iteration > limits.maxIterations) {
+      throw new Error(`turn did not end within ${limits.maxIterations} iterations (the model kept calling tools)`);
     }
 
-    const response = await metrics.measure(() => client.messages.create(baseRequest(head, messages)));
+    const response = await metrics.measure(() => client.messages.create(baseRequest(head, limits.maxOutputTokens, messages)));
 
     firstResponseId ??= response.id;
 
     // A cut response may carry truncated tool inputs; a refusal carries
     // nothing to act on. Both are the turn's failure, journaled by the
-    // coordinator.
+    // run.
     if (response.stop_reason === 'max_tokens' || response.stop_reason === 'refusal' || response.stop_reason === 'model_context_window_exceeded') {
       throw new Error(`Anthropic response ${response.id} stopped: ${describeStop(response)}`);
     }
@@ -190,10 +182,9 @@ export async function runTurn({ model, instructions, tools, deferredTools, promp
 type PrewarmOptions = RequestHead & {
   prompt: PrewarmPrompt;
   metrics: ReturnType<typeof startLlmRequestMetrics>;
-  // Test seam: the client and the effort, the configured ones by default.
+  // Test seam: the client, the configured one by default.
   deps?: {
     client?: AnthropicTurnClient;
-    effort?: EffortLevel;
   };
 };
 
@@ -205,11 +196,11 @@ type PrewarmOptions = RequestHead & {
  * cache read that restarts the TTL; on a cold one it writes the prefix,
  * which the next real turn then finds warm. Returns the message id.
  */
-export async function prewarmPrompt({ model, instructions, tools, deferredTools, prompt, metrics, deps }: PrewarmOptions): Promise<string> {
+export async function prewarmPrompt({ model, instructions, tools, deferredTools, effort, prompt, metrics, deps }: PrewarmOptions): Promise<string> {
   const client: AnthropicTurnClient = deps?.client ?? getAnthropicClient();
-  const head: Head = { model, instructions, tools, deferredTools, effort: deps?.effort ?? config.coordinatorEffort };
+  const head: RequestHead = { model, instructions, tools, deferredTools, effort };
 
-  const response = await metrics.measure(() => client.messages.create({ ...baseRequest(head, toMessages(prompt)), max_tokens: 0 }));
+  const response = await metrics.measure(() => client.messages.create(baseRequest(head, 0, toMessages(prompt))));
 
   return response.id;
 }
