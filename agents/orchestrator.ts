@@ -77,8 +77,11 @@ export const agent = {
     get transcript() {
       return { charLimit: config.coordinatorTranscriptChars, maxTotalChars: 200_000, historyLimit: 400 };
     },
-    // One response may carry several prompts for sub-agents at once.
-    limits: { maxIterations: 16, maxOutputTokens: 32_000 },
+    // One response may carry several prompts for sub-agents at once. The
+    // room stays under what the Anthropic SDK lets a request without
+    // streaming ask for: it refuses, before sending, a max_tokens it expects
+    // to take over ten minutes (above 21 333).
+    limits: { maxIterations: 16, maxOutputTokens: 20_000 },
     get keepaliveWindowMs() {
       return config.coordinatorCacheKeepaliveWindowMs;
     },

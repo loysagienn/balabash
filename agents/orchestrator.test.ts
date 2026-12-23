@@ -110,7 +110,7 @@ test('the secretary starts the orchestrator; its turn runs under its own role, s
 
   const [first] = requests;
   assert.equal(first!.model, 'stand-model');
-  assert.equal(first!.max_tokens, 32_000);
+  assert.equal(first!.max_tokens, 20_000);
   assert.deepEqual(first!.output_config, { effort: 'high' });
   const system = (first!.system as Anthropic.TextBlockParam[])[0]!.text;
   assert.match(system, /^You are Balabash's orchestrator, talking to the user directly in a dedicated thread\./);
@@ -153,4 +153,26 @@ test('the secretary starts the orchestrator; its turn runs under its own role, s
     return requests.length > before && !threadsWithActiveTurns().includes(threadId) && (state?.payload as { state?: string } | undefined)?.state === 'wait';
   }, 'the turn on the sub-agent’s reply');
   assert.match(String(requests.at(-1)!.messages.at(-1)!.content), new RegExp(`\\nactive child threads:\\n- threadId=${child!.id} agent=browser title="Look at the page" started=`));
+});
+
+test('the response room of every agent on turns is one the Anthropic SDK sends without streaming', async () => {
+  // The scripted client above stands in for the SDK's, which refuses a
+  // request before sending it when its max_tokens could take over ten
+  // minutes without streaming — the turn drivers do not stream.
+  const { default: AnthropicClient } = await import('@anthropic-ai/sdk');
+  const { getAgents, isTurnAgent } = await import('../src/capabilities/agent-catalog.ts');
+  const { secretary } = await import('../src/coordinator/index.ts');
+  const sdk = new AnthropicClient({ apiKey: 'not-used' });
+  const rooms = [
+    ['coordinator', secretary.turns.limits.maxOutputTokens] as const,
+    ...getAgents().filter(isTurnAgent).map(agent => [agent.name, agent.turns.limits.maxOutputTokens] as const),
+  ];
+
+  assert.ok(rooms.some(([name]) => name === 'orchestrator'));
+
+  for (const [name, maxOutputTokens] of rooms) {
+    assert.doesNotThrow(() => sdk.calculateNonstreamingTimeout(maxOutputTokens), name);
+  }
+
+  assert.throws(() => sdk.calculateNonstreamingTimeout(32_000), /Streaming is required/);
 });
