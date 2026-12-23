@@ -53,6 +53,15 @@ export async function getLastThreadEvent(threadId: string, type: string): Promis
   return row ? toEvent(row) : null;
 }
 
+// How many events of one type a thread authored whose payload carries the
+// given value in the given field. The end of a Claude thread counts its
+// automatic compactions with it.
+export async function countThreadEvents(threadId: string, type: string, field: string, value: string): Promise<number> {
+  return prisma.event.count({
+    where: { threadId, type, payload: { path: [field], equals: value } },
+  });
+}
+
 // Seconds since the last event was appended, by the database clock; null on
 // an empty log. The restart module's quiet-window buffer reads this.
 export async function getLogQuietSeconds(): Promise<number | null> {

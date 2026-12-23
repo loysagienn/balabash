@@ -46,6 +46,34 @@ function omitNullish(fields: JsonObject): JsonObject {
   return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== null && value !== undefined));
 }
 
+// A token count as a person reads it: "850", "308k".
+function readableTokens(tokens: number): string {
+  return tokens < 1000 ? String(Math.round(tokens)) : `${Math.round(tokens / 1000)}k`;
+}
+
+// The `session` of a thread.completed as one line: the context window the
+// session ended with and how many times it compacted itself —
+// "context 308k/700k (44%), auto-compactions: 2". The window is left out
+// when it was never measured; null when the payload carries no session.
+function completedSessionLine(value: unknown): string | null {
+  const { context, autoCompactions } = asObject(value);
+
+  if (typeof autoCompactions !== 'number') {
+    return null;
+  }
+
+  const { used, max } = asObject(context);
+  const parts: string[] = [];
+
+  if (typeof used === 'number' && typeof max === 'number' && max > 0) {
+    parts.push(`context ${readableTokens(used)}/${readableTokens(max)} (${Math.round((used / max) * 100)}%)`);
+  }
+
+  parts.push(`auto-compactions: ${autoCompactions}`);
+
+  return parts.join(', ');
+}
+
 // Truncation of long events: the JSON stays valid — the value is walked
 // deeply and only string fields longer than the limit are cut, other types
 // are untouched. An event with at least one cut string gets the flag
@@ -321,10 +349,13 @@ const renderers: Record<string, Renderer> = {
       redirectedFromThreadId: payload.redirectedFromThreadId,
     }),
 
+  // session — what the child's session came to, in one line (a Claude
+  // thread's terminal carries it; absent otherwise).
   'thread.completed': (payload, event) =>
     omitNullish({
       threadId: event.threadId,
       summary: payload.summary,
+      session: completedSessionLine(payload.session),
     }),
 
   'thread.failed': (payload, event) =>

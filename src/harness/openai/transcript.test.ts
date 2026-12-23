@@ -65,4 +65,24 @@ test("a child's completion reaches the coordinator with its summary, without its
 
   assert.deepEqual(completed.summary, { text: 'It is built.' });
   assert.ok(!text.includes('friction') && !text.includes('The build tool'));
+  assert.ok(!('session' in completed));
+});
+
+test("a Claude child's completion tells what its session came to, in one line", () => {
+  const line = (session: unknown): unknown => {
+    const { text } = buildTranscript([
+      { seq: 1, type: 'thread.completed', actor: 'agent', agentName: 'engineer', threadId: 'child-1', targetThreadId: 'main', payload: { summary: { text: 'It is built.' }, session }, createdAt: at },
+    ]);
+
+    return text
+      .split('\n')
+      .filter(row => row.startsWith('{'))
+      .map(row => JSON.parse(row) as Record<string, unknown>)
+      .find(row => row.type === 'thread.completed')!.session;
+  };
+
+  assert.equal(line({ context: { used: 308_038, max: 700_000 }, autoCompactions: 2 }), 'context 308k/700k (44%), auto-compactions: 2');
+  assert.equal(line({ context: { used: 850, max: 700_000 }, autoCompactions: 0 }), 'context 850/700k (0%), auto-compactions: 0');
+  assert.equal(line({ context: null, autoCompactions: 1 }), 'auto-compactions: 1');
+  assert.equal(line({ context: { used: 308_038, max: 700_000 } }), undefined);
 });

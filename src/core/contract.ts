@@ -389,7 +389,9 @@ export type RunContext = {
   // work concerned, when the thread names one at its end — replaces the one
   // set at start. `friction` — the thread's note to the developers about
   // what in Balabash got in its way (null: nothing did) — rides the payload
-  // too and goes nowhere else: it is read from the log.
+  // too and goes nowhere else: it is read from the log. The terminal of a
+  // Claude thread also tells what its session came to (`session` of the
+  // payload): the run is completed while the session is still open.
   complete(
     summary: ThreadSummary,
     meta?: { title?: string; description?: string; friction?: string | null; project?: { id: string; slug: string } },

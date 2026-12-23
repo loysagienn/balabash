@@ -15,6 +15,7 @@ import type {
 import { deliverThreadMessage } from '../tree/thread-verbs.ts';
 import { appendEvent } from '../core/append.ts';
 import { THREAD_COMPLETED, THREAD_FAILED } from '../core/envelope.ts';
+import { measureCompletedSession } from '../harness/claude-sdk/completed-session.ts';
 import { createClaudeSession } from '../harness/claude-sdk/sdk-session.ts';
 import { createCodexSession } from '../harness/codex-sdk/sdk-session.ts';
 import type { RoutedRun } from '../runtime/router.ts';
@@ -90,6 +91,18 @@ export async function spawnAgentRun(thread: Thread, startedEvent: Event, resume?
     signal: abortController.signal,
 
     complete: async (summary, meta) => {
+      // What the session came to, while it is still open (the run closes it
+      // after the completion). Observational: a failure leaves the field
+      // out and never stands in the way of the completion.
+      const session =
+        declaration.sdk === 'codex'
+          ? null
+          : await measureCompletedSession(threadId).catch(error => {
+              console.error(`[agent-run:${threadId}] failed to measure the session at its end:`, error);
+
+              return null;
+            });
+
       await appendEvent({
         type: THREAD_COMPLETED,
         actor: 'agent',
@@ -102,6 +115,7 @@ export async function spawnAgentRun(thread: Thread, startedEvent: Event, resume?
           ...(meta?.description ? { description: meta.description } : {}),
           ...(meta?.friction !== undefined ? { friction: meta.friction } : {}),
           ...(meta?.project ? { projectId: meta.project.id, projectSlug: meta.project.slug } : {}),
+          ...(session ? { session } : {}),
         },
       });
     },

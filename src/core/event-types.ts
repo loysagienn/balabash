@@ -33,6 +33,13 @@ export type SessionTaskUsage = { totalTokens: number; toolUses: number; duration
 // One item of the session's live plan (TodoWrite / todo list).
 export type SessionPlanItem = { content: string; status: string; activeForm?: string };
 
+// What the session of a Claude thread came to by the thread's end
+// (thread.completed): the context window after the last turn — tokens used
+// of the size the session compacts itself near; null when it was never
+// measured — and how many times the session compacted itself over the whole
+// thread (session.compaction with the `auto` trigger).
+export type CompletedSession = { context: { used: number; max: number } | null; autoCompactions: number };
+
 type ProgramRunDetails = {
   id: string; startedAt: string; endedAt: string; durationMs: number;
   outcome: 'ok' | 'failed' | 'timeout' | 'aborted'; console: string; consoleTruncated: boolean;
@@ -74,7 +81,18 @@ export type EventPayloads = {
   // friction — the thread's note to the developers about what in Balabash
   // got in its way; null — it said nothing did; absent — the completion of
   // a remote thread, and the events recorded without the field.
-  'thread.completed': { summary: ThreadSummary; title?: string; description?: string; friction?: string | null; projectId?: string; projectSlug?: string };
+  // session — what the session of a Claude thread came to by its end;
+  // absent — a thread of another kind, and the events recorded without the
+  // field.
+  'thread.completed': {
+    summary: ThreadSummary;
+    title?: string;
+    description?: string;
+    friction?: string | null;
+    projectId?: string;
+    projectSlug?: string;
+    session?: CompletedSession;
+  };
   'thread.failed': { error: string };
   // The commands from above (the parent authors them, one hop down): the
   // coordinator's cancel, a surface's Stop/Cancel button (identity and
