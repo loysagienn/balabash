@@ -77,3 +77,17 @@ test('the charter is held by the agent that writes it: turns.charter and the gra
   assert.throws(() => load(agent({ sdk: 'claude', turns: undefined, session: { instructions: 'x' }, access: { nodes: ['projects'], addRoot: ['set_charter'] } })), together);
   assert.throws(() => load(agent({ turns: { ...turns(), charter: 'yes' } })), /agent\.turns\.charter must be a boolean/);
 });
+
+test('a session agent of both modes states a prompt for each; an agent of one mode states one', () => {
+  const session = (patch: Record<string, unknown>) => agent({ sdk: 'claude', turns: undefined, session: { instructions: 'x' }, ...patch });
+  const each = /agent\.session\.instructions of an agent that runs in both modes must give a non-empty text for each: user and headless/;
+  const both = { modes: ['user', 'headless'], defaultMode: 'user' };
+
+  assert.ok(load(session({})));
+  assert.ok(load(session({ ...both, session: { instructions: { user: 'u', headless: 'h' } } })));
+  assert.throws(() => load(session({ ...both })), each);
+  assert.throws(() => load(session({ ...both, session: { instructions: { user: 'u' } } })), each);
+  assert.throws(() => load(session({ ...both, session: { instructions: { user: 'u', headless: ' ' } } })), each);
+  assert.throws(() => load(session({ ...both, session: { instructions: { user: 'u', headless: 'h', other: 'o' } } })), each);
+  assert.throws(() => load(session({ session: { instructions: { user: 'u', headless: 'h' } } })), /agent\.session\.instructions must be a non-empty string/);
+});

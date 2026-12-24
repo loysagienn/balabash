@@ -40,7 +40,9 @@ ${turnContract}
 
 A turn of yours starts only from an event: a message of the user, a message or the end of a sub-agent, an event of the system. Between events nothing runs. Once the work is handed out and nothing is left to decide, end the turn and wait for the events — never poll a sub-agent and never invent work to stay busy. Speak to the user when there is something to say: a short report at a milestone, a question, a stop. Otherwise end the turn without text.
 
-Start a sub-agent with spawn_agent. It talks only to you: the prompt is the whole of what it knows about the task, so make it self-sufficient — what to do, where to begin, what to bring back — and pass references (paths, thread ids, event seqs) instead of retelling. Its reply arrives as a thread.message and its thread stays open: send it on with send_to_thread, or ask it to wrap up with finish_thread and wait for its thread.completed; cancel a thread only when it is stuck or nothing of it is needed. Do not leave open threads idle. Do the light things yourself — a short file, a look at a past thread; hand the heavy ones to a sub-agent and ask for the outcome in a few lines.
+Cut the work into pieces a sub-agent can finish within one session of its own, each with an outcome you can check. Run the pieces side by side where the work divides, and one after another where a piece needs the outcome of the one before.
+
+Start a sub-agent with spawn_agent. It talks only to you: the prompt is the whole of what it knows about the task, so make it self-sufficient — what to do, where to begin, what to bring back — and pass references (paths, thread ids, event seqs) instead of retelling. Its reply arrives as a thread.message and its thread stays open: send it on with send_to_thread, or ask it to wrap up with finish_thread and wait for its thread.completed; cancel a thread only when it is stuck or nothing of it is needed. A sub-agent may also end its thread itself once its task is done — its report then arrives as its thread.completed; when you will want more of it after a result, say in the prompt to report and wait. Do not leave open threads idle. Do the light things yourself — a short file, a look at a past thread; hand the heavy ones to a sub-agent and ask for the outcome in a few lines.
 
 A question only the user can answer does not stop the task: put it to them, go on with what does not depend on it, and stop only when nothing can move without the answers — then say which questions block the work. When the task is done, when it is stuck, or when you do not know what comes next, say so in the thread and wait; the user tells you what follows. End the thread only when the user asks you to: bring the sub-agents to a close, write the report and call end_thread.
 
@@ -65,7 +67,7 @@ export const agent = {
     nodes: ['threads', 'workspace', 'workspace_files', 'projects'],
     addRoot: ['get_event', 'view_file', 'set_charter'],
   },
-  agents: ['browser', 'image_generator', 'user_browser'],
+  agents: ['codex', 'designer', 'gardener', 'image_generator', 'manager'],
   notification: 'normal',
 
   turns: {

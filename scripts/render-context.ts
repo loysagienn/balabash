@@ -8,7 +8,9 @@
 // The catalog ports build the same headers and definitions as a live turn.
 //
 // Usage: npm run build && npm run render-context [-- <workspaceId>]
-//   Output: data/showcase/<name>.md (overwritten on every run).
+//   Output: data/showcase/<name>.md (overwritten on every run); an agent that
+//   runs in both modes also gets <name>.headless.md — the prompt of its
+//   headless threads.
 //   With no workspaceId the single workspace is used; with several workspaces the
 //   script lists them and exits.
 //
@@ -17,11 +19,11 @@
 
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { RemoteAgentDeclaration, SessionAgentDeclaration, TurnAgentDeclaration } from '../src/core/contract.ts';
+import type { AgentMode, RemoteAgentDeclaration, SessionAgentDeclaration, TurnAgentDeclaration } from '../src/core/contract.ts';
 import type { FunctionDefinition } from '../src/harness/turn-contract.ts';
 import { prisma } from '../src/db/client.ts';
 import { extensionFilesApi } from '../src/files/index.ts';
-import { getAgents, isRemoteAgent, isTurnAgent, loadAgents, repositoryAgentNames, startable } from '../src/capabilities/agent-catalog.ts';
+import { getAgents, isRemoteAgent, isTurnAgent, loadAgents, repositoryAgentNames, sessionInstructions, startable } from '../src/capabilities/agent-catalog.ts';
 import { loadRemoteAgents } from '../src/capabilities/remote-agent-source.ts';
 import { createRemoteDriverContext } from '../src/capabilities/remote-agent-secrets.ts';
 import { buildStatusText } from '../src/coordinator/index.ts';
@@ -66,14 +68,18 @@ function renderSection(title: string, body: string): string {
   return `## ${title}\n\n${body}`;
 }
 
-async function renderAgent(declaration: SessionAgentDeclaration, workspaceId: string): Promise<string> {
+// A session agent as a thread of the given mode sees itself. The page of the
+// agent's default mode carries its name alone; the page of the other mode
+// says which thread it is.
+async function renderAgent(declaration: SessionAgentDeclaration, workspaceId: string, mode: AgentMode): Promise<string> {
   const children = startable(declaration.name).map(agent => agent.name);
+  const other = mode !== declaration.defaultMode;
   const header = [
-    `# Agent: ${declaration.name}`,
+    `# Agent: ${declaration.name}${other ? ` (a ${mode === 'headless' ? 'headless' : 'user-facing'} thread)` : ''}`,
     '',
     `- sdk: ${declaration.sdk}`,
     ...(children.length ? [`- spawnable sub-agents: ${children.join(', ')}`] : []),
-    ...(declaration.defaultMode === 'headless' ? ['- headless: no user-facing thread, talks only to its operator'] : []),
+    ...(mode === 'headless' ? ['- headless: no user-facing thread, talks only to its operator'] : []),
     ...(declaration.session.model ? [`- model: ${declaration.session.model}`] : []),
     ...(declaration.session.effort ? [`- effort: ${declaration.session.effort}`] : []),
     ...(declaration.session.preset ? [`- preset: ${declaration.session.preset}`] : []),
@@ -88,7 +94,7 @@ async function renderAgent(declaration: SessionAgentDeclaration, workspaceId: st
 
   const makePort = declaration.sdk === 'codex' ? createCodexPort : createClaudePort;
   const port = await makePort(declaration, workspaceId, 'showcase');
-  sections.push(renderSection('System prompt', declaration.session.instructions + '\n\n' + port.instructions));
+  sections.push(renderSection('System prompt', sessionInstructions(declaration.session, mode === 'headless') + '\n\n' + port.instructions));
 
   if (declaration.session.environment) {
     sections.push(
@@ -277,10 +283,20 @@ for (const declaration of getAgents()) {
     ? renderRemoteAgent(declaration)
     : isTurnAgent(declaration)
       ? await renderTurnAgent(declaration, workspaceId)
-      : await renderAgent(declaration, workspaceId);
+      : await renderAgent(declaration, workspaceId, declaration.defaultMode);
 
   await writeFile(filePath, rendered, 'utf8');
   written.push(filePath);
+
+  // The prompt of the agent's other mode, on a page of its own.
+  if (!isRemoteAgent(declaration) && !isTurnAgent(declaration)) {
+    for (const mode of declaration.modes.filter(mode => mode !== declaration.defaultMode)) {
+      const modePath = path.join(OUT_DIR, `${declaration.name}.${mode}.md`);
+
+      await writeFile(modePath, await renderAgent(declaration, workspaceId, mode), 'utf8');
+      written.push(modePath);
+    }
+  }
 }
 
 console.log(`[render-context] workspace ${workspaceId}; written:\n${written.map(file => `  ${file}`).join('\n')}`);

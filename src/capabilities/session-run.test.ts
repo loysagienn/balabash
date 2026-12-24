@@ -84,6 +84,21 @@ describe('createSessionRun opening', () => {
     abort();
   });
 
+  test('an agent of both modes opens its session with the prompt written for the mode of the thread', async () => {
+    const both = { ...declaration, modes: ['user', 'headless'], defaultMode: 'user', session: { instructions: { user: 'You talk to the user.', headless: 'You talk to your operator.' } } } satisfies AgentDeclaration;
+    const headless = probe();
+    const facing = probe();
+
+    createSessionRun(both, 'Do the task', headless.ctx);
+    createSessionRun(both, 'Do the task', { ...facing.ctx, headless: false });
+    await tick();
+
+    assert.equal(headless.opened[0]!.instructions, 'You talk to your operator.');
+    assert.equal(facing.opened[0]!.instructions, 'You talk to the user.');
+    headless.abort();
+    facing.abort();
+  });
+
   test('an unattended thread opens an unattended session, a watched one does not', async () => {
     const unattended = probe();
     const watched = probe();

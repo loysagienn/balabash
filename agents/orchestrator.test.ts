@@ -89,10 +89,10 @@ test('the secretary starts the orchestrator; its turn runs under its own role, s
   const { prisma } = await import('../src/db/client.ts');
   const { workspaceId, mainThreadId } = stand;
 
-  // The orchestrator answers its first turn by starting a browser and saying so.
+  // The orchestrator answers its first turn by starting a manager and saying so.
   script.push(
-    { calls: [{ name: 'spawn_agent', input: { agent: 'browser', title: 'Look at the page', prompt: 'Open example.com and tell me its title.' } }] },
-    { text: 'Started a browser.' },
+    { calls: [{ name: 'spawn_agent', input: { agent: 'manager', title: 'Look at the page', prompt: 'Open example.com and tell me its title.' } }] },
+    { text: 'Started a manager.' },
   );
 
   const port = await coordinatorPort(workspaceId, mainThreadId);
@@ -118,9 +118,9 @@ test('the secretary starts the orchestrator; its turn runs under its own role, s
   assert.match(system, /Use tool calls until you have handled the newest events\./);
   // The thread holds a charter, and none is written yet: the instructions close with that word.
   assert.match(system, /\n\nThe charter of this thread: none is written yet\.$/);
-  // The agents it can start are the headless ones of its declaration.
+  // The agents it can start are the ones its declaration names.
   const startable = system.slice(system.indexOf('Agents you can start:')).split('\n\n')[0]!.split('\n').slice(1).map(line => (JSON.parse(line) as { name: string }).name);
-  assert.deepEqual(startable, ['browser', 'image_generator', 'user_browser']);
+  assert.deepEqual(startable, ['codex', 'designer', 'gardener', 'image_generator', 'manager']);
   // Its grant: the thread verbs, the workspace and the projects — and no node of the secretary's own.
   const tools = first!.tools!.map(tool => ('name' in tool ? tool.name : ''));
   for (const name of ['spawn_agent', 'send_to_thread', 'finish_thread', 'cancel_thread', 'end_thread', 'set_charter', 'get_event', 'view_file', 'threads_get', 'projects_list']) {
@@ -140,13 +140,13 @@ test('the secretary starts the orchestrator; its turn runs under its own role, s
   const said = await prisma.event.findFirst({ where: { threadId, type: 'agent.message' } });
   assert.equal(said?.agentName, 'orchestrator');
 
-  // The sub-agent: a headless child of the orchestrator's thread, in the status of its next turn.
+  // The sub-agent: an agent that also runs user-facing is a headless child of the orchestrator's thread, in the status of its next turn.
   const [child] = await listThreads(workspaceId, { status: 'active', parentId: threadId });
-  assert.deepEqual([child?.agent, child?.headless, child?.turns, child?.title], ['browser', true, false, 'Look at the page']);
+  assert.deepEqual([child?.agent, child?.headless, child?.turns, child?.title], ['manager', true, false, 'Look at the page']);
 
   const before = requests.length;
   const reply = await (await import('../src/core/append.ts')).appendEvent({
-    type: 'thread.message', actor: 'agent', agentName: 'browser', workspaceId, threadId: child!.id, targetThreadId: threadId, payload: { text: 'The title is Example Domain.' },
+    type: 'thread.message', actor: 'agent', agentName: 'manager', workspaceId, threadId: child!.id, targetThreadId: threadId, payload: { text: 'The title is Example Domain.' },
   });
   assert.ok(reply.written);
   // The turn, to its end: its last write is the thread's `wait`.
@@ -155,7 +155,7 @@ test('the secretary starts the orchestrator; its turn runs under its own role, s
 
     return requests.length > before && !threadsWithActiveTurns().includes(threadId) && (state?.payload as { state?: string } | undefined)?.state === 'wait';
   }, 'the turn on the sub-agent’s reply');
-  assert.match(String(requests.at(-1)!.messages.at(-1)!.content), new RegExp(`\\nactive child threads:\\n- threadId=${child!.id} agent=browser title="Look at the page" started=`));
+  assert.match(String(requests.at(-1)!.messages.at(-1)!.content), new RegExp(`\\nactive child threads:\\n- threadId=${child!.id} agent=manager title="Look at the page" started=`));
 });
 
 test('the response room of every agent on turns is one the Anthropic SDK sends without streaming', async () => {

@@ -16,6 +16,10 @@ confidential from them.
   agents and thread modes in its passport. `agents/access.ts` holds named access
   profiles and the secretary's passport. `agents/world/` is the world library: canonical prompt fragments,
   one file per world fact, every prompt imports instead of retelling.
+  An agent that runs in both thread modes states a prompt for each — for a
+  user-facing thread and for a headless one, where it talks to its operator —
+  built in its module from the same paragraphs; a world fragment that names
+  the one the agent talks to comes in both texts.
   `agents/roles/` holds a brief shared by agents that play one role — on
   different backends (the manager) or with different browsers (the browser
   operator); `agents/kit/` — pieces shared by agent modules (the

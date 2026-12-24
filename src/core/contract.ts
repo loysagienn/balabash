@@ -153,7 +153,13 @@ export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 // to it (the designer's browser), an `environment` the platform builds and
 // disposes around the session.
 export type SessionAgentSpec = {
-  instructions: string; // the inner session's system prompt
+  // The inner session's system prompt. An agent that runs in one mode states
+  // one text. An agent of both modes states two, each whole and written for
+  // its mode: in a user-facing thread the session talks to the user, in a
+  // headless one — to its operator, the agent that started the thread. The
+  // session of a thread gets the text of the thread's mode
+  // (sessionInstructions, src/capabilities/agent-catalog.ts).
+  instructions: string | Record<AgentMode, string>;
   // Renders the spawn prompt into the session-opening message. Optional: the
   // platform default is the prompt verbatim; declare it only for a genuinely
   // different opening move.

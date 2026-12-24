@@ -10,7 +10,7 @@
 // loudly rather than failing the boot — an installation's file is not the
 // bundle's to roll back.
 
-import type { AgentDeclaration, AgentPassport, RemoteAgentDeclaration, SessionAgentDeclaration, TurnAgentDeclaration } from '../core/contract.ts';
+import type { AgentDeclaration, AgentPassport, RemoteAgentDeclaration, SessionAgentDeclaration, SessionAgentSpec, TurnAgentDeclaration } from '../core/contract.ts';
 import { accessProfiles, coordinator } from '../../agents/access.ts';
 import type { GrantPolicy } from '../catalog/grant.ts';
 import { CapabilityError } from '../catalog/errors.ts';
@@ -119,6 +119,14 @@ export function startable(caller: string): CatalogAgent[] {
 
     return addressedTo(agent.recipients ?? [], parent);
   });
+}
+
+// The system prompt of a session agent's thread: the text of the thread's
+// mode, when the agent states one per mode.
+export function sessionInstructions(spec: Pick<SessionAgentSpec, 'instructions'>, headless: boolean): string {
+  const { instructions } = spec;
+
+  return typeof instructions === 'string' ? instructions : instructions[headless ? 'headless' : 'user'];
 }
 
 // A scheduled task and a child prefer a headless child. The secretary on

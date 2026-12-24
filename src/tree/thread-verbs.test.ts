@@ -401,11 +401,26 @@ describe('spawn_agent', () => {
       'invalid_input',
       /"browser" runs only headless.*headless: true/,
     );
+    // A user-facing agent of one mode runs in no other.
     await refuses(
-      invoke('spawn_agent', { agent: 'engineer', title: 'Build', prompt: 'Build.', headless: true }),
+      invoke('spawn_agent', { agent: 'auth', title: 'Connect', prompt: 'Connect.', headless: true }),
       'invalid_input',
-      /"engineer" runs only in a thread that talks to the user/,
+      /"auth" runs only in a thread that talks to the user/,
     );
+
+    // An agent of both modes: the main thread starts it user-facing, headless when it asks so; a thread
+    // that is not the main one starts it headless, user-facing when it asks so.
+    assert.equal((await invoke('spawn_agent', { agent: 'engineer', title: 'Build', prompt: 'Build.', headless: true })).headless, true);
+
+    const orchestrator = await child('orchestrator');
+    const worker = await invoke('spawn_agent', { agent: 'manager', title: 'Do', prompt: 'Do.' }, orchestrator.grant);
+
+    assert.equal(worker.headless, true);
+    assert.deepEqual(
+      [(await threads.getThread(worker.threadId))!.headless, (await threads.getThread(worker.threadId))!.parentId],
+      [true, orchestrator.threadId],
+    );
+    assert.equal((await invoke('spawn_agent', { agent: 'manager', title: 'Do', prompt: 'Do.', headless: false }, orchestrator.grant)).headless, false);
   });
 
   test('a thread starts only the agents the declaration of its agent names', async () => {

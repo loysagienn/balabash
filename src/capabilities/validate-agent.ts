@@ -250,7 +250,17 @@ export function validateAgent(module: Record<string, unknown>, filename: string)
     throw new Error(`${filename} agent.session has unknown keys: ${unknownSessionKeys.join(', ')}`);
   }
 
-  if (typeof session.instructions !== 'string' || !session.instructions.trim()) {
+  // One text for an agent of one mode; an agent of both modes states a text
+  // for each — a thread's session reads the one written for its mode.
+  const { instructions } = session;
+  const text = (value: unknown): boolean => typeof value === 'string' && Boolean(value.trim());
+  const bothModes = (candidate.modes as unknown[]).length > 1;
+
+  if (bothModes) {
+    if (!isObject(instructions) || Object.keys(instructions).sort().join() !== 'headless,user' || !text(instructions.user) || !text(instructions.headless)) {
+      throw new Error(`${filename} agent.session.instructions of an agent that runs in both modes must give a non-empty text for each: user and headless`);
+    }
+  } else if (!text(instructions)) {
     throw new Error(`${filename} agent.session.instructions must be a non-empty string`);
   }
 

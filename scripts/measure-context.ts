@@ -77,11 +77,16 @@ function agentByPrompt(prompt: string, sdk: 'claude' | 'codex'): SessionAgentDec
   let best: { agent: SessionAgentDeclaration; length: number } | null = null;
 
   for (const agent of sessionAgents.filter(agent => agent.sdk === sdk)) {
-    const instructions = normalize(agent.session.instructions);
-    const probe = instructions.slice(0, Math.min(instructions.length, 160));
+    // An agent of both modes states a prompt for each: either is its own.
+    const { instructions } = agent.session;
 
-    if (probe.length >= 40 && text.startsWith(probe) && (!best || probe.length > best.length)) {
-      best = { agent, length: probe.length };
+    for (const prompt of typeof instructions === 'string' ? [instructions] : Object.values(instructions)) {
+      const normalized = normalize(prompt);
+      const probe = normalized.slice(0, Math.min(normalized.length, 160));
+
+      if (probe.length >= 40 && text.startsWith(probe) && (!best || probe.length > best.length)) {
+        best = { agent, length: probe.length };
+      }
     }
   }
 

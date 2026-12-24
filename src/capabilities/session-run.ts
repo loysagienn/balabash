@@ -10,6 +10,7 @@ import { SESSION_RESUMED_IDLE_NOTE, SESSION_RESUMED_INTERRUPTED_NOTE } from '../
 import { workspaceDbPath } from '../workspace/layout.ts';
 import { dropReport, reportLeft, takeReport } from '../core/thread-end.ts';
 import { describeFinishRequest } from './thread-verbs.ts';
+import { sessionInstructions } from './agent-catalog.ts';
 import type {
   AgentRun,
   AgentSdkSession,
@@ -161,6 +162,8 @@ export function createSessionRun(
 ): AgentRun {
   const spec = declaration.session;
   const headless = ctx.headless;
+  // The system prompt written for the thread's mode.
+  const instructions = sessionInstructions(spec, headless);
   let settled = false;
   let resolveFinished: () => void;
   let rejectFinished: (error: unknown) => void;
@@ -224,7 +227,7 @@ export function createSessionRun(
 
   const startSession = (environment: SessionEnvironment | null, initialMessage: string): AgentSdkSession =>
     ctx.harness.sdkSession({
-      instructions: environment?.instructions ? `${spec.instructions}\n\n${environment.instructions}` : spec.instructions,
+      instructions: environment?.instructions ? `${instructions}\n\n${environment.instructions}` : instructions,
       // The platform default session-opening message is the spawn prompt
       // verbatim; a declaration overrides it only for a different opening move.
       initialMessage,
