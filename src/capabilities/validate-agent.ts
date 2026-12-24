@@ -15,12 +15,16 @@ const ALLOWED_KEYS = new Set([
   'access',
   'workspaceDisk',
   'agents',
+  'maxOpenChildren',
   'modes',
   'defaultMode',
   'notification',
   'resumable',
   'session',
+  'turns',
 ]);
+
+const TURNS_KEYS = new Set(['instructions', 'charter', 'model', 'fallbackModel', 'effort', 'transcript', 'limits', 'keepaliveWindowMs', 'status']);
 
 const SESSION_KEYS = new Set([
   'instructions',
@@ -50,6 +54,82 @@ function checkModes(candidate: Record<string, unknown>, filename: string): void 
   if (!Array.isArray(modes) || !modes.every(mode => mode === 'user' || mode === 'headless') ||
       new Set(modes).size !== modes.length || !modes.includes(defaultMode)) {
     throw new Error(`${filename} modes must list supported modes (user, headless) and include defaultMode`);
+  }
+}
+
+function isPositiveInteger(value: unknown): boolean {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0;
+}
+
+// The turns of an agent that runs on turns (TurnAgentSpec). A setting
+// declared as a getter comes from the installation's configuration, which
+// checks it when it is read (src/config): it is not read here — the load of
+// the catalog does not depend on the environment — so only what the
+// declaration states itself is checked.
+function checkTurns(declared: unknown, filename: string): void {
+  if (!isObject(declared)) {
+    throw new Error(`${filename} agent.turns must be an object`);
+  }
+
+  const unknownKeys = Object.keys(declared).filter(key => !TURNS_KEYS.has(key));
+
+  if (unknownKeys.length) {
+    throw new Error(`${filename} agent.turns has unknown keys: ${unknownKeys.join(', ')}`);
+  }
+
+  const missing = [...TURNS_KEYS].filter(key => !(key in declared));
+
+  if (missing.length) {
+    throw new Error(`${filename} agent.turns lacks: ${missing.join(', ')}`);
+  }
+
+  const stated = (key: string): boolean => Object.getOwnPropertyDescriptor(declared, key)?.get === undefined;
+  // The stated values; a getter's place reads as a value that passes.
+  const turns: Record<string, unknown> = {
+    instructions: () => '',
+    status: () => '',
+    charter: false,
+    model: 'configured',
+    fallbackModel: null,
+    effort: 'high',
+    transcript: { charLimit: 1, maxTotalChars: 1, historyLimit: 1 },
+    limits: { maxIterations: 1, maxOutputTokens: 1 },
+    keepaliveWindowMs: 0,
+    ...Object.fromEntries([...TURNS_KEYS].filter(stated).map(key => [key, declared[key]])),
+  };
+
+  if (typeof turns.instructions !== 'function' || typeof turns.status !== 'function') {
+    throw new Error(`${filename} agent.turns.instructions and agent.turns.status must be functions`);
+  }
+
+  if (typeof turns.charter !== 'boolean') {
+    throw new Error(`${filename} agent.turns.charter must be a boolean`);
+  }
+
+  if (typeof turns.model !== 'string' || !turns.model.trim()) {
+    throw new Error(`${filename} agent.turns.model must be a non-empty string`);
+  }
+
+  if (turns.fallbackModel !== null && (typeof turns.fallbackModel !== 'string' || !turns.fallbackModel.trim())) {
+    throw new Error(`${filename} agent.turns.fallbackModel must be a non-empty string or null`);
+  }
+
+  if (!SESSION_EFFORTS.has(turns.effort as string)) {
+    throw new Error(`${filename} agent.turns.effort must be one of low, medium, high, xhigh, max`);
+  }
+
+  const { transcript, limits } = turns;
+
+  if (!isObject(transcript) || !['charLimit', 'maxTotalChars', 'historyLimit'].every(key => isPositiveInteger(transcript[key]))) {
+    throw new Error(`${filename} agent.turns.transcript must give charLimit, maxTotalChars and historyLimit as positive integers`);
+  }
+
+  if (!isObject(limits) || !['maxIterations', 'maxOutputTokens'].every(key => isPositiveInteger(limits[key]))) {
+    throw new Error(`${filename} agent.turns.limits must give maxIterations and maxOutputTokens as positive integers`);
+  }
+
+  if (typeof turns.keepaliveWindowMs !== 'number' || !Number.isFinite(turns.keepaliveWindowMs) || turns.keepaliveWindowMs < 0) {
+    throw new Error(`${filename} agent.turns.keepaliveWindowMs must be a non-negative number`);
   }
 }
 
@@ -96,8 +176,8 @@ export function validateAgent(module: Record<string, unknown>, filename: string)
     throw new Error(`${filename} agent.icon must be a non-empty string when present`);
   }
 
-  if (candidate.sdk !== 'claude' && candidate.sdk !== 'codex') {
-    throw new Error(`${filename} agent.sdk must be one of claude, codex`);
+  if (candidate.sdk !== 'claude' && candidate.sdk !== 'codex' && candidate.sdk !== 'llm') {
+    throw new Error(`${filename} agent.sdk must be one of claude, codex, llm`);
   }
 
   checkModes(candidate, filename);
@@ -123,12 +203,44 @@ export function validateAgent(module: Record<string, unknown>, filename: string)
     throw new Error(`${filename} agent.agents must list unique repository agent names`);
   }
 
+  if (candidate.maxOpenChildren !== undefined && !(Number.isInteger(candidate.maxOpenChildren) && (candidate.maxOpenChildren as number) > 0)) {
+    throw new Error(`${filename} agent.maxOpenChildren must be a positive integer when present`);
+  }
+
   if (candidate.notification !== undefined && !NOTIFICATION_LEVELS.has(candidate.notification as string)) {
     throw new Error(`${filename} agent.notification must be one of silent, normal, urgent`);
   }
 
   if (candidate.resumable !== undefined && typeof candidate.resumable !== 'boolean') {
     throw new Error(`${filename} agent.resumable must be a boolean when present`);
+  }
+
+  // The charter of a thread is written by the agent whose instructions
+  // carry it: the grant of `set_charter` and `turns.charter` go together.
+  const writesCharter = Array.isArray(access.addRoot) && access.addRoot.includes('set_charter');
+  const charterMismatch = `${filename} set_charter in agent.access.addRoot and agent.turns.charter go together: the agent that holds a charter is the one that writes it`;
+
+  // An agent that runs on turns declares `turns` and no session.
+  if (candidate.sdk === 'llm') {
+    if (candidate.session !== undefined || candidate.resumable !== undefined) {
+      throw new Error(`${filename} an agent that runs on turns (sdk llm) declares turns, not session or resumable`);
+    }
+
+    checkTurns(candidate.turns, filename);
+
+    if (((candidate.turns as Record<string, unknown>).charter === true) !== writesCharter) {
+      throw new Error(charterMismatch);
+    }
+
+    return candidate as unknown as AgentDeclaration;
+  }
+
+  if (candidate.turns !== undefined) {
+    throw new Error(`${filename} agent.turns belongs to an agent that runs on turns (sdk llm)`);
+  }
+
+  if (writesCharter) {
+    throw new Error(charterMismatch);
   }
 
   const session = candidate.session;
@@ -143,7 +255,17 @@ export function validateAgent(module: Record<string, unknown>, filename: string)
     throw new Error(`${filename} agent.session has unknown keys: ${unknownSessionKeys.join(', ')}`);
   }
 
-  if (typeof session.instructions !== 'string' || !session.instructions.trim()) {
+  // One text for an agent of one mode; an agent of both modes states a text
+  // for each — a thread's session reads the one written for its mode.
+  const { instructions } = session;
+  const text = (value: unknown): boolean => typeof value === 'string' && Boolean(value.trim());
+  const bothModes = (candidate.modes as unknown[]).length > 1;
+
+  if (bothModes) {
+    if (!isObject(instructions) || Object.keys(instructions).sort().join() !== 'headless,user' || !text(instructions.user) || !text(instructions.headless)) {
+      throw new Error(`${filename} agent.session.instructions of an agent that runs in both modes must give a non-empty text for each: user and headless`);
+    }
+  } else if (!text(instructions)) {
     throw new Error(`${filename} agent.session.instructions must be a non-empty string`);
   }
 

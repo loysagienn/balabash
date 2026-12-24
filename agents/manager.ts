@@ -18,15 +18,15 @@ import { IMAGE_GENERATOR_SUBAGENT_NOTE } from './world/index.ts';
 export const agent = {
   name: 'manager',
   description:
-    "Start a manager thread — a general-purpose assistant that takes on the user's tasks and sees them " +
+    'Start a manager thread — a general-purpose assistant that takes on tasks and sees them ' +
     'through using the connected integrations, and can operate a real browser via a sub-agent when a task ' +
-    'requires it, and generate images via a sub-agent. The thread opens as a separate user-facing thread where the user talks to the manager directly; a task ' +
+    'requires it, and generate images via a sub-agent. In a user-facing thread the user talks to the manager directly: a task ' +
     'may be given upfront, or the prompt may say the thread starts open-ended — the manager then greets the ' +
-    'user and takes tasks in the thread. Start it when the user asks for the manager or hands over a task of ' +
-    'this kind.',
+    'user and takes tasks in the thread. In a headless thread it works for you: the prompt is its task. ' +
+    'Start it when the user asks for the manager or hands over a task of this kind.',
   icon: '🎩',
   sdk: 'claude',
-  modes: ['user'],
+  modes: ['user', 'headless'],
   defaultMode: 'user',
   workspaceDisk: true,
   access: { profile: 'general' },
@@ -34,7 +34,10 @@ export const agent = {
   notification: 'normal',
 
   session: {
-    instructions: `${managerInstructions()}\n\n${IMAGE_GENERATOR_SUBAGENT_NOTE}`,
+    instructions: {
+      user: `${managerInstructions('user')}\n\n${IMAGE_GENERATOR_SUBAGENT_NOTE}`,
+      headless: `${managerInstructions('headless')}\n\n${IMAGE_GENERATOR_SUBAGENT_NOTE}`,
+    },
     model: 'claude-opus-5-6',
     preset: 'full',
     cwd: (workspaceId: string) => workspaceFilesDir(workspaceId),

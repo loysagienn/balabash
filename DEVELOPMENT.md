@@ -13,9 +13,14 @@ confidential from them.
 - `agents/` — the agent catalog: one declaration per agent, registered in the
   static index `agents/index.ts` (a new agent is a module plus an entry
   there). An agent names catalog nodes, root overrides, spawnable repository
-  agents and thread modes in its passport. `agents/access.ts` holds named access
+  agents, thread modes and — when it has one — the ceiling of its open child
+  threads in its passport. `agents/access.ts` holds named access
   profiles and the secretary's passport. `agents/world/` is the world library: canonical prompt fragments,
   one file per world fact, every prompt imports instead of retelling.
+  An agent that runs in both thread modes states a prompt for each — for a
+  user-facing thread and for a headless one, where it talks to its operator —
+  built in its module from the same paragraphs; a world fragment that names
+  the one the agent talks to comes in both texts.
   `agents/roles/` holds a brief shared by agents that play one role — on
   different backends (the manager) or with different browsers (the browser
   operator); `agents/kit/` — pieces shared by agent modules (the
@@ -24,7 +29,8 @@ confidential from them.
   of it while the agent is idle, its own tools —
   and the loopback static server an agent renders its workbench files from).
 - `src/` — the app. `core/` (event log, envelopes, threads), `capabilities/`
-  (the agent runtime and session runner,
+  (the agent runtime and session runner, the runs of the threads whose
+  agent runs on turns instead of an SDK session,
   agent validation, per-user connections and installation secrets),
   `catalog/` (the capability catalog of the new tool scheme: what an author
   writes, the build with the rules of the scheme, signatures, grants,
@@ -35,9 +41,15 @@ confidential from them.
   each action takes its data from the app's own layers; at its start the
   app tells the services these nodes declare to the connections layer.
   Installation nodes come from authored modules and MCP discovery (HTTP, stdio and claude.ai)),
-  `coordinator/` (the secretary: instructions and function definitions),
+  `coordinator/` (the secretary: its instructions, its settings and the
+  status block of the main thread — the first agent that runs on turns),
   `harness/` (the model backends: `claude-sdk/`, `codex-sdk/`, `openai/`,
-  `anthropic/`), `adapters/` (surfaces: `telegram/`, `ccr/`), `api/` (the
+  `anthropic/`; and Balabash's own harness for an agent without an SDK
+  session: `turn-run.ts`, the run of turns over the installation's LLM
+  backend — what such an agent declares, the wake loop, the events handed
+  to the model while its turn runs, the prompt-cache
+  keep-alive — with its port `turn-port.ts`, the prompt builder and the
+  transcript in `openai/`), `adapters/` (surfaces: `telegram/`, `ccr/`), `api/` (the
   Koa web surface: `/api`, `/files`, the one-time links and the OAuth
   callback), `console/` (the web interface: a browser SPA, its own tsconfig,
   served by the core on `CONSOLE_DOMAIN` through `src/api/console.ts`),

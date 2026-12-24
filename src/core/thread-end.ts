@@ -10,7 +10,7 @@
 // survive the process, and a restart waits for the turns in flight. A report
 // left twice in one turn is the later one.
 
-import type { ThreadSummary } from './contract.ts';
+import type { JsonObject, ThreadSummary } from './contract.ts';
 
 export type ThreadReport = {
   // 2–5 words naming the work done: replaces the title the thread started
@@ -54,4 +54,21 @@ export function takeReport(threadId: string): ThreadReport | null {
 // cancelled with its thread): the report is nobody's to take.
 export function dropReport(threadId: string): void {
   reports.delete(threadId);
+}
+
+// The payload of the thread.completed a report ends its thread with — one
+// form whoever completes the thread: the runner of sessions
+// (src/capabilities/agent-runtime.ts) and the run of turns
+// (src/harness/turn-run.ts).
+export function completionPayload(
+  summary: ThreadSummary,
+  meta: { title?: string; description?: string; friction?: string | null; project?: { id: string; slug: string } } = {},
+): JsonObject {
+  return {
+    summary: summary as unknown as JsonObject,
+    ...(meta.title ? { title: meta.title } : {}),
+    ...(meta.description ? { description: meta.description } : {}),
+    ...(meta.friction !== undefined ? { friction: meta.friction } : {}),
+    ...(meta.project ? { projectId: meta.project.id, projectSlug: meta.project.slug } : {}),
+  };
 }

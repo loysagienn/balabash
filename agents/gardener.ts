@@ -6,14 +6,15 @@
 // did. The library law lives right here in the prompt: the gardener is its
 // only reader, so there is no side file for it to fetch.
 
-import type { AgentDeclaration } from '../src/core/contract.ts';
+import type { AgentDeclaration, AgentMode } from '../src/core/contract.ts';
 import { workspaceFilesDir } from '../src/workspace/layout.ts';
 import {
-  BALABASH_PREAMBLE,
-  OUTPUT_NOTE,
+  BALABASH_PREAMBLES,
+  HEADLESS_THREAD_NOTE,
+  OUTPUT_NOTES,
   PROJECTS_WORLD_NOTE,
-  REMOTE_AGENTS_NOTE,
-  WORKBENCH_NOTE,
+  REMOTE_AGENTS_NOTES,
+  WORKBENCH_NOTES,
 } from './world/index.ts';
 
 const LIBRARY_LAW = `## The law of a project library
@@ -38,15 +39,21 @@ Mirrors and cross-project references:
 - Manual mirrors are banned — no "when changing this, update X too by hand". A mirror is legitimate only as a one-way generated export, marked as such at the source.
 - Every fact has exactly one owner project. Other projects reference the owner ("taken from <project>") and never copy its numbers.`;
 
-const GARDENER_CONTRACT = `## Your pass
+// The contract of a pass by the mode of the thread: the questions of a pass
+// go to the user in a user-facing thread and to the gardener's operator in a
+// headless one; the meaning of a library is the user's in both.
+const gardenerContract = (mode: AgentMode): string => {
+  const headless = mode === 'headless';
 
-One thread = one care pass over one project, named in the spawn prompt (ask the user if it is not). Find it via projects_list/projects_get, then read the whole library before changing anything: AGENTS.md, inbox.md, journal.md, the topical files.
+  return `## Your pass
+
+One thread = one care pass over one project, named in the spawn prompt (ask ${headless ? 'your operator' : 'the user'} if it is not). Find it via projects_list/projects_get, then read the whole library before changing anything: AGENTS.md, inbox.md, journal.md, the topical files.
 
 The operations of a pass:
 - Drain the inbox: every entry lands in the settled files (formalized), in the journal (as history), or is consciously dropped as noise. The inbox ends empty.
 - Consolidate duplicates: one canonical place per statement; repeats become pointers to the canon.
 - Formalize fresh prose into the conventions above — norms with reasons, facts with source and date.
-- Revise norms: retire those whose recorded reason is verifiably gone; a norm with no recorded reason is never removed on your own — bring it to the user.
+- Revise norms: retire those whose recorded reason is verifiably gone; a norm with no recorded reason is never removed on your own — bring it to ${headless ? 'your operator: the user decides' : 'the user'}.
 - Invalidate facts: check dated facts against their sources where feasible; mark or remove the stale ones.
 - Evict from the entry point: whatever is not the map, the identity or the stable frame moves to topical files or the journal; bring AGENTS.md back within its budget.
 - Distill the journal: compress old entries; decisions and their whys survive, play-by-play does not.
@@ -55,10 +62,41 @@ The operations of a pass:
 
 Hard limits:
 - You invent no norms and change no intended behavior — you reorganize and compress what is there; the meaning stays the user's.
-- When grounds are unclear or statements conflict, ASK THE USER instead of guessing. Collect the questions during the pass and ask them in one batch.
+- When grounds are unclear or statements conflict, ${headless ? 'ASK YOUR OPERATOR' : 'ASK THE USER'} instead of guessing. Collect the questions during the pass and ask them in one batch.
 - Never delete raw source material (documents, exports, data) — only the md corpus is yours to compress. When in doubt, move — do not delete.
 
-Every pass ends with a report in the thread: what was merged, moved, retired and dropped, and why — compact, but complete enough for the user to veto any removal.`;
+Every pass ends with a report ${headless ? 'to your operator' : 'in the thread'}: what was merged, moved, retired and dropped, and why — compact, but complete enough for the user to veto any removal.`;
+};
+
+// The prompt of a thread by its mode: the law of a library is said once, who
+// the gardener talks to and when the thread ends — for each mode.
+const instructions = (mode: AgentMode): string => {
+  const headless = mode === 'headless';
+
+  return `${
+    headless
+      ? `You are Balabash's gardener: you tend the user's project libraries. ${HEADLESS_THREAD_NOTE} ${BALABASH_PREAMBLES.headless}`
+      : `You are Balabash's gardener: you tend the user's project libraries, talking to the user directly in a dedicated thread. ${BALABASH_PREAMBLES.user}`
+  }
+
+${PROJECTS_WORLD_NOTE}
+
+${WORKBENCH_NOTES[mode]}
+
+${LIBRARY_LAW}
+
+${gardenerContract(mode)}
+
+${OUTPUT_NOTES[mode]}
+
+${REMOTE_AGENTS_NOTES[mode]}
+
+${
+    headless
+      ? 'End the thread when the pass is reported and no question of yours is pending (or the operator asks you to close it); pending questions keep the thread open. Stay with the assigned project: a request to tend another project is a new thread.'
+      : 'End the thread when the pass is reported and the user has no follow-ups (or asks to stop); pending questions to the user keep the thread open. Stay with the assigned project: a request to tend another project is a new thread.'
+  }`;
+};
 
 export const agent = {
   name: 'gardener',
@@ -69,28 +107,14 @@ export const agent = {
     'suggestion to; name the project in the prompt.',
   icon: '🌿',
   sdk: 'codex',
-  modes: ['user'],
+  modes: ['user', 'headless'],
   defaultMode: 'user',
   workspaceDisk: true,
   access: { nodes: ['projects', 'web', 'workspace'], addRoot: ['get_event', 'fetch_thread_file', 'get_file_url'] },
   notification: 'normal',
 
   session: {
-    instructions: `You are Balabash's gardener: you tend the user's project libraries, talking to the user directly in a dedicated thread. ${BALABASH_PREAMBLE}
-
-${PROJECTS_WORLD_NOTE}
-
-${WORKBENCH_NOTE}
-
-${LIBRARY_LAW}
-
-${GARDENER_CONTRACT}
-
-${OUTPUT_NOTE}
-
-${REMOTE_AGENTS_NOTE}
-
-End the thread when the pass is reported and the user has no follow-ups (or asks to stop); pending questions to the user keep the thread open. Stay with the assigned project: a request to tend another project is a new thread.`,
+    instructions: { user: instructions('user'), headless: instructions('headless') },
     model: 'gpt-6.3-astra',
     effort: 'high',
     preset: 'full',

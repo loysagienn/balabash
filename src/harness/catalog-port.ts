@@ -62,7 +62,9 @@ export async function createCatalogPort(agent: AgentPassport, workspaceId: strin
     return { kind: 'catalog', text, definition: definition(tree, vertex) };
   }
 
-  async function dispatch(call: FunctionCall, openings: CatalogOpeningContext): Promise<CatalogResult> {
+  // `signal` — raised when the turn the call belongs to is cut: it stops a
+  // program the call runs (dispatchCatalogCall).
+  async function dispatch(call: FunctionCall, openings: CatalogOpeningContext, signal?: AbortSignal): Promise<CatalogResult> {
     let input: JsonValue;
     try {
       input = JSON.parse(call.arguments);
@@ -71,7 +73,7 @@ export async function createCatalogPort(agent: AgentPassport, workspaceId: strin
     }
 
     try {
-      const result = await dispatchCatalogCall(grant, connections, { callId: call.callId, name: call.name, input });
+      const result = await dispatchCatalogCall(grant, connections, { callId: call.callId, name: call.name, input }, signal);
       if ('error' in result) return { kind: 'catalog', isError: true, text: preview(grant, result.error, result.seq, 'error') };
       const { value, seq, opened } = result;
       if (opened) {

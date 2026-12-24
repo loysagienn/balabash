@@ -40,9 +40,9 @@ import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import readline from 'node:readline';
-import type { AgentDeclaration } from '../src/core/contract.ts';
+import type { SessionAgentDeclaration } from '../src/core/contract.ts';
 import { prisma } from '../src/db/client.ts';
-import { getAgents, isRemoteAgent, loadAgents } from '../src/capabilities/agent-catalog.ts';
+import { getAgents, isSessionAgent, loadAgents } from '../src/capabilities/agent-catalog.ts';
 import { claudeProjectDirName, claudeProjectsDir } from '../src/harness/claude-sdk/session-store.ts';
 import { codexHomeDir } from '../src/harness/codex-sdk/codex-home.ts';
 import { listCodexRollouts } from '../src/harness/codex-sdk/session-store.ts';
@@ -67,21 +67,26 @@ const fmt = (n: number): string => n.toLocaleString('en-US');
 
 loadAgents();
 
-const sessionAgents = getAgents().filter((agent): agent is AgentDeclaration => !isRemoteAgent(agent));
+const sessionAgents = getAgents().filter(isSessionAgent);
 const normalize = (text: string) => text.replace(/\s+/g, ' ').trim();
 
-function agentByPrompt(prompt: string, sdk: 'claude' | 'codex'): AgentDeclaration | null {
+function agentByPrompt(prompt: string, sdk: 'claude' | 'codex'): SessionAgentDeclaration | null {
   const text = normalize(prompt);
   // Among the agents of this SDK (a role brief is shared across backends —
   // manager and codex), the longest matching head wins.
-  let best: { agent: AgentDeclaration; length: number } | null = null;
+  let best: { agent: SessionAgentDeclaration; length: number } | null = null;
 
   for (const agent of sessionAgents.filter(agent => agent.sdk === sdk)) {
-    const instructions = normalize(agent.session.instructions);
-    const probe = instructions.slice(0, Math.min(instructions.length, 160));
+    // An agent of both modes states a prompt for each: either is its own.
+    const { instructions } = agent.session;
 
-    if (probe.length >= 40 && text.startsWith(probe) && (!best || probe.length > best.length)) {
-      best = { agent, length: probe.length };
+    for (const prompt of typeof instructions === 'string' ? [instructions] : Object.values(instructions)) {
+      const normalized = normalize(prompt);
+      const probe = normalized.slice(0, Math.min(normalized.length, 160));
+
+      if (probe.length >= 40 && text.startsWith(probe) && (!best || probe.length > best.length)) {
+        best = { agent, length: probe.length };
+      }
     }
   }
 

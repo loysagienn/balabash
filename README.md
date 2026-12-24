@@ -39,6 +39,7 @@ Setup and operation: [SETUP.md](SETUP.md). Working on the code: [DEVELOPMENT.md]
 | Agent | What it does |
 |---|---|
 | **secretary** | Owns the main thread. Answers directly, operates tools, spawns everyone else; interprets scheduled notes. |
+| 🎼 **orchestrator** | Carries one long task in a thread of its own: hands the work out to sub-agents in child threads, reads what they bring back, keeps the user informed; the user talks to it directly and can step in at any moment. The task stands in its charter — a pinned text the orchestrator drafts and writes on the user's word, read whole on every turn. At most five of its sub-agents are open at once — the platform holds the ceiling — and every turn it sees what each of them is doing. Runs on turns like the secretary: its context is assembled anew every turn, so the task outlives any one session. |
 | 🎩 **manager** | General-purpose task executor over the connected integrations; drives the browser and the image generator through sub-agents. |
 | 🤖 **codex** | The manager on OpenAI Codex: the same brief, tools and workbench, run as a Codex session. |
 | 🛠 **engineer** | Software engineering on the host with the native toolset (shell, files, web, git) in whatever repository a task or a project points to — Balabash's own included, where it builds and requests a restart of itself. |
@@ -50,9 +51,10 @@ Setup and operation: [SETUP.md](SETUP.md). Working on the code: [DEVELOPMENT.md]
 | **user_browser** | A headless sub-agent driving the user's own Chrome on the user's machine — their logins, their open tabs — through the Balabash extension the user linked on the Connections screen; works in tabs of its own tab group. |
 | 🖼️ **image_generator** | A headless sub-agent on Codex making raster images with its built-in image generation; results arrive as stored files. |
 
-Three model vendors run side by side behind one session contract. The secretary runs on
-the configured LLM backend — OpenAI's Responses API, a compatible Responses API gateway, or
-Anthropic's Messages API; the other agents run on Claude (Claude Agent SDK, the host's
+Three model vendors run side by side behind one session contract. The secretary and the
+orchestrator run on turns of Balabash's own harness over the configured LLM backend —
+OpenAI's Responses API, a compatible Responses API gateway, or Anthropic's Messages API;
+the other agents run on Claude (Claude Agent SDK, the host's
 Claude login) or on OpenAI Codex (Codex SDK, the host's ChatGPT login). An agent picks its
 backend with a one-line declaration.
 

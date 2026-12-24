@@ -1103,9 +1103,12 @@ export type AgentView = AgentModes & {
   name: string;
   description: string;
   icon: string | null;
-  // 'remote' — a remote agent kind of the installation (src/remote): the
-  // session runs in an external system; no tools, no model of ours.
-  sdk: 'claude' | 'codex' | 'openai' | 'remote';
+  // 'openai', 'anthropic' — an agent that runs on turns of Balabash's own
+  // harness (the secretary, an orchestrator), named by the API of the
+  // installation's LLM backend. 'remote' — a remote agent kind of the
+  // installation (src/remote): the session runs in an external system; no
+  // tools, no model of ours.
+  sdk: 'claude' | 'codex' | 'openai' | 'anthropic' | 'remote';
   // Catalog nodes named by the declaration and its access profile.
   nodes: string[];
   agents: string[];

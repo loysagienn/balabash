@@ -26,12 +26,13 @@ import { taskView } from '../schedule/view.ts';
 import { connectionView, listProvisionedOauthClients, listWorkspaceConnections } from '../capabilities/connections/index.ts';
 import { listAccountServices } from '../capabilities/connections/services.ts';
 import { readOpenSecretRequests } from '../capabilities/secret-requests.ts';
-import { declaredNodes, getAgents, isRemoteAgent, startable } from '../capabilities/agent-catalog.ts';
+import { declaredNodes, getAgents, isRemoteAgent, isTurnAgent, startable } from '../capabilities/agent-catalog.ts';
 import { installationNamesFor } from '../tree/index.ts';
 import { coordinator } from '../../agents/access.ts';
 import { DEFAULT_EFFORT } from '../harness/default-effort.ts';
+import { getLlmBackend } from '../harness/openai/backend.ts';
 import { config } from '../config/index.ts';
-import type { AgentDeclaration, RemoteAgentDeclaration } from '../core/contract.ts';
+import type { RemoteAgentDeclaration, SessionAgentDeclaration, TurnAgentDeclaration } from '../core/contract.ts';
 import type { AgentView, ConnectionView, MeResponse, ServiceView, SnapshotResponse, TaskView, SystemLogKind, SystemLogResponse } from './contract.ts';
 
 export { SNAPSHOT_THREAD_WINDOW } from './thread-window.ts';
@@ -197,7 +198,7 @@ function remoteAgentView(agent: RemoteAgentDeclaration): AgentView {
   };
 }
 
-function agentView(agent: AgentDeclaration, lastModel: string | null): AgentView {
+function agentView(agent: SessionAgentDeclaration, lastModel: string | null): AgentView {
   return {
     name: agent.name,
     description: agent.description,
@@ -217,13 +218,39 @@ function agentView(agent: AgentDeclaration, lastModel: string | null): AgentView
   };
 }
 
+// The engine of an agent that runs on turns: the API of the installation's
+// LLM backend its turns go to.
+function turnEngine(): 'openai' | 'anthropic' {
+  return getLlmBackend().kind === 'anthropic' ? 'anthropic' : 'openai';
+}
+
+// An agent run on turns: its model and effort are its declaration's, and it
+// journals no SDK session.
+function turnAgentView(agent: TurnAgentDeclaration): AgentView {
+  return {
+    name: agent.name,
+    description: agent.description,
+    icon: agent.icon ?? null,
+    sdk: turnEngine(),
+    nodes: [...declaredNodes(agent), ...installationNamesFor(agent)],
+    agents: startable(agent.name).map(child => child.name),
+    modes: agent.modes,
+    defaultMode: agent.defaultMode,
+    notification: agent.notification ?? null,
+    model: agent.turns.model,
+    effort: agent.turns.effort,
+    defaultEffort: null,
+    lastModel: null,
+  };
+}
+
 // The main thread runs the configured API model and journals no SDK session.
 function coordinatorView(): AgentView {
   return {
     name: coordinator.name,
     description: coordinator.description,
     icon: null,
-    sdk: 'openai',
+    sdk: turnEngine(),
     nodes: [...declaredNodes(coordinator), ...installationNamesFor(coordinator)],
     agents: startable(coordinator.name).map(agent => agent.name),
     modes: coordinator.modes,
@@ -245,7 +272,13 @@ export async function readAgents(workspaceId: string): Promise<AgentView[]> {
 
   return [
     coordinatorView(),
-    ...catalog.map(agent => (isRemoteAgent(agent) ? remoteAgentView(agent) : agentView(agent, lastModels.get(agent.name) ?? null))),
+    ...catalog.map(agent => {
+      if (isRemoteAgent(agent)) {
+        return remoteAgentView(agent);
+      }
+
+      return isTurnAgent(agent) ? turnAgentView(agent) : agentView(agent, lastModels.get(agent.name) ?? null);
+    }),
   ];
 }
 

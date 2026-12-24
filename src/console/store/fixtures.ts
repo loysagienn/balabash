@@ -43,6 +43,7 @@ export function thread(partial: Partial<Thread> & { id: string }): Thread {
     projectId: null,
     headless: false,
     remote: false,
+    turns: false,
     createdSeq: 1n,
     terminalSeq: null,
     createdAt,

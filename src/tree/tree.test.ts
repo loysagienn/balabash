@@ -120,6 +120,7 @@ describe('the tree', () => {
         'view_file',
         'send_message',
         'end_thread',
+        'set_charter',
         'spawn_agent',
         'send_to_thread',
         'finish_thread',

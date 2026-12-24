@@ -276,7 +276,16 @@ describe('the restart in the way, as this workspace may see it', () => {
       hasDeliveryWork: () => false,
       onRestartWindow: () => assert.fail('the window must not open'),
       pollIntervalMs: 50,
+      // The requester is told what holds its restart at the first poll.
+      pendingNotifyAfterMs: 0,
     });
+    // What the requester's workspace was told about its pending restart.
+    const told = async (mainThreadId: string, reason: string): Promise<string | null> => {
+      const rows = await prisma.event.findMany({ where: { threadId: mainThreadId, type: 'thread.notification' }, orderBy: { seq: 'asc' } });
+      const texts = rows.map(row => String((row.payload as { text?: unknown }).text));
+
+      return texts.find(text => text.includes(`(${reason})`)) ?? null;
+    };
 
     try {
       // Even a request from the former schema waits for the busy thread.
@@ -315,6 +324,17 @@ describe('the restart in the way, as this workspace may see it', () => {
         { own: mine.own, reason: mine.reason, requestedBy: mine.requestedBy, threadId: mine.threadId, threads: mine.waiting?.threads, otherThreads: mine.waiting?.otherThreads },
         { own: true, reason: 'my build', requestedBy: 'task maintenance', threadId: stand.mainThreadId, threads: [{ id: ownChild.id, title: 'own thread', agent: 'engineer' }], otherThreads: 1 },
       );
+
+      // The notification of a long-pending request follows the same rule:
+      // each workspace reads its own threads by name and the other's as a count.
+      // (Whether the log is quiet yet closes the text, by the moment of the poll.)
+      const mineTold = await until(() => told(stand.mainThreadId, 'my build'));
+      const foreignTold = await until(() => told(otherMain.id, 'foreign confidential reason'));
+
+      assert.match(mineTold, /^Restart is still pending \(my build\) — waiting for: an agent turn in flight in 1 thread\(s\): own thread and 1 thread\(s\) of other workspaces, a secretary turn in flight[,.]/);
+      assert.ok(!mineTold.includes('foreign confidential'));
+      assert.match(foreignTold, /^Restart is still pending \(foreign confidential reason\) — waiting for: an agent turn in flight in 1 thread\(s\): foreign confidential title, a secretary turn in flight[,.]/);
+      assert.ok(!foreignTold.includes('own thread'));
     } finally {
       restarts.stop();
     }

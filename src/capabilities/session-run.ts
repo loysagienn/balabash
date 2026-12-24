@@ -10,12 +10,13 @@ import { SESSION_RESUMED_IDLE_NOTE, SESSION_RESUMED_INTERRUPTED_NOTE } from '../
 import { workspaceDbPath } from '../workspace/layout.ts';
 import { dropReport, reportLeft, takeReport } from '../core/thread-end.ts';
 import { describeFinishRequest } from './thread-verbs.ts';
+import { sessionInstructions } from './agent-catalog.ts';
 import type {
-  AgentDeclaration,
   AgentRun,
   AgentSdkSession,
   Event,
   RunContext,
+  SessionAgentDeclaration,
   SessionEnvironment,
 } from '../core/contract.ts';
 
@@ -155,12 +156,14 @@ export function isUnattended(headless: boolean, startedBy: string): boolean {
 }
 
 export function createSessionRun(
-  declaration: AgentDeclaration,
+  declaration: SessionAgentDeclaration,
   prompt: string,
   ctx: RunContext,
 ): AgentRun {
   const spec = declaration.session;
   const headless = ctx.headless;
+  // The system prompt written for the thread's mode.
+  const instructions = sessionInstructions(spec, headless);
   let settled = false;
   let resolveFinished: () => void;
   let rejectFinished: (error: unknown) => void;
@@ -224,7 +227,7 @@ export function createSessionRun(
 
   const startSession = (environment: SessionEnvironment | null, initialMessage: string): AgentSdkSession =>
     ctx.harness.sdkSession({
-      instructions: environment?.instructions ? `${spec.instructions}\n\n${environment.instructions}` : spec.instructions,
+      instructions: environment?.instructions ? `${instructions}\n\n${environment.instructions}` : instructions,
       // The platform default session-opening message is the spawn prompt
       // verbatim; a declaration overrides it only for a different opening move.
       initialMessage,
@@ -295,6 +298,13 @@ export function createSessionRun(
         created.push(text);
       }
 
+      // A headless thread's reply is the last text of a turn: what the
+      // session said on the way to it (Codex gives every message of a turn
+      // as it comes) is kept here until the turn ends, and only the last of
+      // it goes to the operator — each message would be an event that wakes
+      // the operator, and none says which one is the result.
+      let onTheWay = '';
+
       for await (const turn of created.turns) {
         if (settled) {
           return;
@@ -305,17 +315,28 @@ export function createSessionRun(
         // ends by a turn that ran its course.
         if (turn.interrupted) {
           dropReport(ctx.threadId);
+          onTheWay = '';
 
           continue;
         }
+
+        if (headless && turn.ongoing) {
+          onTheWay = turn.text || onTheWay;
+
+          continue;
+        }
+
+        const said = turn.text || onTheWay;
+
+        onTheWay = '';
 
         // The report left by end_thread during this turn.
         // The summary carries the report to the operator; the text said
         // after it is the goodbye — meaningful in a user-facing thread (the
         // user reads it), redundant in a headless thread (the parent gets
         // the summary).
-        if (turn.text && !(headless && reportLeft(ctx.threadId) !== null)) {
-          await ctx.deliverTurnText(turn.text);
+        if (said && !(headless && reportLeft(ctx.threadId) !== null)) {
+          await ctx.deliverTurnText(said);
         }
 
         // A text said on the way: the turn goes on, and the thread with it.

@@ -24,6 +24,10 @@ export const THREAD_PAUSE = 'thread.pause';
 export const THREAD_DECIDE = 'thread.decide';
 export const THREAD_MESSAGE = 'thread.message';
 export const THREAD_NOTIFICATION = 'thread.notification';
+// The charter of a thread: the pinned text of its task, written whole by the
+// thread's own agent (`set_charter`); the newest one is in force
+// (src/core/charter.ts). Authored in the thread, addressed to no one.
+export const THREAD_CHARTER = 'thread.charter';
 // An agent asked a question that needs a human's decision (an approval of
 // an action, a sign-in, anything else) and its resolution — universal
 // types; today written by the remote engine (src/remote) for the questions
@@ -34,6 +38,7 @@ export const AGENT_ASK_RESOLVED = 'agent.ask.resolved';
 export const SYSTEM_EXCEPTION = 'system.exception';
 export const SYSTEM_RESTART_REQUESTED = 'system.restart.requested';
 export const SYSTEM_RESTART_COMPLETED = 'system.restart.completed';
+export const SYSTEM_RESTARTED = 'system.restarted';
 // Installation credentials asked of the operator (src/capabilities/secret-requests.ts):
 // a request opened — the one-time link exists, the bell of the console
 // shows it until the values land — and the values landed (sanitized: field
@@ -78,6 +83,7 @@ const CANONICAL_TYPES: ReadonlySet<string> = new Set([
   THREAD_DECIDE,
   THREAD_MESSAGE,
   THREAD_NOTIFICATION,
+  THREAD_CHARTER,
   'tool.call.started',
   'tool.call.completed',
   'tool.call.failed',
@@ -90,6 +96,9 @@ const CANONICAL_TYPES: ReadonlySet<string> = new Set([
   // and the completion the fresh process reports to the requester.
   SYSTEM_RESTART_REQUESTED,
   SYSTEM_RESTART_COMPLETED,
+  // Every boot tells each active thread run on turns that the app restarted
+  // (no author thread, addressed to the thread): the event is what wakes it.
+  SYSTEM_RESTARTED,
   // A scheduled task firing: written by the schedule heart (actor system,
   // no author thread) and addressed to the workspace's main thread — the
   // coordinator interprets the content.

@@ -15,12 +15,12 @@ export const agent = {
   description:
     'Start a general-purpose manager thread on OpenAI Codex. It shares the manager’s brief, workbench ' +
     'and browser sub-agent, and can request a Balabash restart. ' +
-    'The thread opens as a separate user-facing thread where the user talks to it directly; a task may be given upfront, ' +
-    'or the prompt may say the thread starts open-ended. Start it when the user asks for Codex explicitly, ' +
-    'or wants a task done by the OpenAI model.',
+    'In a user-facing thread the user talks to it directly: a task may be given upfront, ' +
+    'or the prompt may say the thread starts open-ended. In a headless thread it works for you: the prompt is its task. ' +
+    'Start it when the user asks for Codex explicitly, or wants a task done by the OpenAI model.',
   icon: '🤖',
   sdk: 'codex',
-  modes: ['user'],
+  modes: ['user', 'headless'],
   defaultMode: 'user',
   workspaceDisk: true,
   access: { profile: 'general', nodes: ['system'] },
@@ -28,7 +28,7 @@ export const agent = {
   notification: 'normal',
 
   session: {
-    instructions: managerInstructions(),
+    instructions: { user: managerInstructions('user'), headless: managerInstructions('headless') },
     model: 'gpt-6.3-astra',
     effort: 'high',
     preset: 'full',

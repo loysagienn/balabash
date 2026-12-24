@@ -796,6 +796,15 @@ router.post('/threads/:id/messages', requireSession, async ctx => {
   const userId = ctx.state.userId as string;
   const identity = await requestIdentity(ctx);
   const { result, draftRevision } = await logTransaction(async tx => {
+    // The thread may have ended since it was read above: under the log lock
+    // its terminal is either written already — and the message is refused,
+    // not left in a thread nobody reads — or comes after this message.
+    const current = await tx.thread.findUnique({ where: { id: thread.id }, select: { status: true } });
+
+    if (current?.status !== 'active') {
+      return { result: { written: false as const, reason: 'already_terminal' as const }, draftRevision: null };
+    }
+
     const appended = await appendEventIn(tx, {
       type: 'user.message',
       actor: 'user',

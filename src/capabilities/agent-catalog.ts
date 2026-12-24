@@ -10,7 +10,7 @@
 // loudly rather than failing the boot — an installation's file is not the
 // bundle's to roll back.
 
-import type { AgentDeclaration, AgentPassport, RemoteAgentDeclaration } from '../core/contract.ts';
+import type { AgentDeclaration, AgentPassport, RemoteAgentDeclaration, SessionAgentDeclaration, SessionAgentSpec, TurnAgentDeclaration } from '../core/contract.ts';
 import { accessProfiles, coordinator } from '../../agents/access.ts';
 import type { GrantPolicy } from '../catalog/grant.ts';
 import { CapabilityError } from '../catalog/errors.ts';
@@ -18,13 +18,24 @@ import { agentModules } from '../../agents/index.ts';
 import { validateAgent } from './validate-agent.ts';
 
 // Any agent of the catalog: a repository declaration (a session behind an
-// SDK here) or a remote one (a session in an external system, mirrored).
+// SDK here, or turns of Balabash's own harness) or a remote one (a session
+// in an external system, mirrored).
 export type CatalogAgent = AgentDeclaration | RemoteAgentDeclaration;
 
 let agents = new Map<string, CatalogAgent>();
 
 export function isRemoteAgent(agent: CatalogAgent): agent is RemoteAgentDeclaration {
   return 'kind' in agent && agent.kind === 'remote';
+}
+
+// An agent run on turns by Balabash's own harness (src/harness/turn-run.ts).
+export function isTurnAgent(agent: CatalogAgent): agent is TurnAgentDeclaration {
+  return 'sdk' in agent && agent.sdk === 'llm';
+}
+
+// An agent with an SDK session behind it.
+export function isSessionAgent(agent: CatalogAgent): agent is SessionAgentDeclaration {
+  return 'sdk' in agent && agent.sdk !== 'llm';
 }
 
 export function loadAgents(remote: RemoteAgentDeclaration[] = []): void {
@@ -108,6 +119,22 @@ export function startable(caller: string): CatalogAgent[] {
 
     return addressedTo(agent.recipients ?? [], parent);
   });
+}
+
+// The most child threads a thread of the agent may have open at once
+// (AgentPassport.maxOpenChildren); undefined — no ceiling.
+export function openChildrenCeiling(caller: string): number | undefined {
+  const parent = passport(caller);
+
+  return parent && 'access' in parent ? parent.maxOpenChildren : undefined;
+}
+
+// The system prompt of a session agent's thread: the text of the thread's
+// mode, when the agent states one per mode.
+export function sessionInstructions(spec: Pick<SessionAgentSpec, 'instructions'>, headless: boolean): string {
+  const { instructions } = spec;
+
+  return typeof instructions === 'string' ? instructions : instructions[headless ? 'headless' : 'user'];
 }
 
 // A scheduled task and a child prefer a headless child. The secretary on

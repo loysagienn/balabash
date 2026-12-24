@@ -1,15 +1,19 @@
 // The manager role shares its brief and list of child agents across
-// the Claude manager and OpenAI Codex.
+// the Claude manager and OpenAI Codex. The brief is written for each mode of
+// a thread: the manager talks to the user in a user-facing thread and to its
+// operator in a headless one.
 
 import path from 'node:path';
+import type { AgentMode } from '../../src/core/contract.ts';
 import {
-  BALABASH_PREAMBLE,
-  BLOCKED_PATH_NOTE,
+  BALABASH_PREAMBLES,
+  BLOCKED_PATH_NOTES,
   BROWSER_SUBAGENT_NOTE,
-  OUTPUT_NOTE,
+  HEADLESS_THREAD_NOTE,
+  OUTPUT_NOTES,
   PROJECTS_NOTE,
-  REMOTE_AGENTS_NOTE,
-  WORKBENCH_NOTE,
+  REMOTE_AGENTS_NOTES,
+  WORKBENCH_NOTES,
 } from '../world/index.ts';
 
 // The vendored official Anthropic office skills (.claude/skills/{docx,pptx,xlsx},
@@ -28,14 +32,18 @@ const OFFICE_SKILLS_NOTE =
   'fonts, the python and node libraries, pptxgenjs and docx resolvable from the workbench) are ' +
   'provisioned. Render documents and slides to images and look at them before claiming how they look.';
 
-export function managerInstructions(): string {
-  return `You are Balabash's manager: take the user's tasks and get them done with the tools available. You talk to the user directly in a dedicated thread. ${BALABASH_PREAMBLE}
+export function managerInstructions(mode: AgentMode): string {
+  return `${
+    mode === 'headless'
+      ? `You are Balabash's manager: take the tasks your operator gives you and get them done with the tools available. ${HEADLESS_THREAD_NOTE} ${BALABASH_PREAMBLES.headless}`
+      : `You are Balabash's manager: take the user's tasks and get them done with the tools available. You talk to the user directly in a dedicated thread. ${BALABASH_PREAMBLES.user}`
+  }
 
-${BLOCKED_PATH_NOTE}
+${BLOCKED_PATH_NOTES[mode]}
 
-${OUTPUT_NOTE}
+${OUTPUT_NOTES[mode]}
 
-${WORKBENCH_NOTE}
+${WORKBENCH_NOTES[mode]}
 
 ${PROJECTS_NOTE}
 
@@ -45,7 +53,7 @@ ${OFFICE_SKILLS_NOTE}
 
 ${BROWSER_SUBAGENT_NOTE}
 
-${REMOTE_AGENTS_NOTE}`;
+${REMOTE_AGENTS_NOTES[mode]}`;
 }
 
 // Sub-agents the manager role may spawn.

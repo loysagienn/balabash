@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { Response, ResponseCreateParamsNonStreaming } from 'openai/resources/responses/responses';
-import { MAX_TURN_ITERATIONS, runTurn } from './turn.ts';
+import { runTurn } from './turn.ts';
 import type { DispatchResult, FunctionCall, TurnClient } from './turn.ts';
 
 type Call = { name: string; callId?: string; args?: string };
@@ -38,10 +38,12 @@ function makeClient(script: Call[][]) {
 }
 
 const metrics = { measure: <T>(fn: () => Promise<T>) => fn() } as unknown as Parameters<typeof runTurn>[0]['metrics'];
-const head: Pick<Parameters<typeof runTurn>[0], 'model' | 'instructions' | 'tools' | 'prompt'> = {
+const limits = { maxIterations: 16 };
+const head: Pick<Parameters<typeof runTurn>[0], 'model' | 'instructions' | 'tools' | 'limits' | 'prompt'> = {
   model: 'm',
   instructions: 'i',
   tools: [],
+  limits,
   prompt: { chunks: ['hello'], statusText: 'status', cacheKey: 'k' },
 };
 const stateful = { kind: 'openai' as const, baseUrl: null, statefulTurns: true, promptCache: 'explicit' as const, promptCacheTtlMs: 30 * 60 * 1000 };
@@ -151,7 +153,7 @@ describe('runTurn', () => {
   });
 
   it('fails loudly when the model never ends the turn', async () => {
-    const script = Array.from({ length: MAX_TURN_ITERATIONS + 1 }, () => [{ name: 'send_message' }]);
+    const script = Array.from({ length: limits.maxIterations + 1 }, () => [{ name: 'send_message' }]);
     const { client, requests } = makeClient(script);
     const { dispatch } = dispatcher({ send_message: { kind: 'catalog', text: 'null' } });
 
@@ -159,7 +161,7 @@ describe('runTurn', () => {
       runTurn({ ...head, metrics, dispatch, deps: { client, backend: stateful } }),
       /did not end within 16 iterations/,
     );
-    assert.equal(requests.length, MAX_TURN_ITERATIONS);
+    assert.equal(requests.length, limits.maxIterations);
   });
 
   it('rejects a response without function calls', async () => {
@@ -167,5 +169,40 @@ describe('runTurn', () => {
     const { dispatch } = dispatcher({});
 
     await assert.rejects(runTurn({ ...head, metrics, dispatch, deps: { client, backend: stateful } }), /contains no function calls/);
+  });
+
+  it('hands the model what arrived in the thread after the outputs of its calls, and says so once that request is answered', async () => {
+    for (const backend of [stateful, stateless]) {
+      const { client, requests } = makeClient([[{ name: 'get_event', callId: 'a' }], [{ name: 'get_event', callId: 'b' }, { name: 'do_nothing' }]]);
+      const { dispatch } = dispatcher({ get_event: { kind: 'catalog', text: 'the event' }, do_nothing: { kind: 'end' } });
+      const marks: string[] = [];
+      const queue = [{ text: 'arrived: one', delivered: () => void marks.push(`delivered after request ${requests.length}`) }];
+      const arrivals = async () => {
+        marks.push(`asked after request ${requests.length}`);
+
+        return queue.shift() ?? null;
+      };
+
+      await runTurn({ ...head, metrics, dispatch, arrivals, deps: { client, backend } });
+
+      // Asked after the calls of a response the turn goes on from, not when do_nothing ended it.
+      assert.deepEqual(marks, ['asked after request 1', 'delivered after request 2']);
+      assert.deepEqual((requests[1]!.input as unknown[]).slice(-2), [
+        { type: 'function_call_output', call_id: 'a', output: 'the event' },
+        { role: 'user', content: [{ type: 'input_text', text: 'arrived: one' }] },
+      ]);
+    }
+  });
+
+  it('what arrived is not delivered by a request whose answer the turn cannot go on with', async () => {
+    const { client } = makeClient([[{ name: 'get_event' }], []]);
+    const { dispatch } = dispatcher({ get_event: { kind: 'catalog', text: 'the event' } });
+    let delivered = false;
+
+    await assert.rejects(
+      runTurn({ ...head, metrics, dispatch, arrivals: async () => ({ text: 'arrived', delivered: () => void (delivered = true) }), deps: { client, backend: stateful } }),
+      /contains no function calls/,
+    );
+    assert.equal(delivered, false);
   });
 });
