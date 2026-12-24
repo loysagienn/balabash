@@ -24,6 +24,10 @@ export const THREAD_PAUSE = 'thread.pause';
 export const THREAD_DECIDE = 'thread.decide';
 export const THREAD_MESSAGE = 'thread.message';
 export const THREAD_NOTIFICATION = 'thread.notification';
+// The charter of a thread: the pinned text of its task, written whole by the
+// thread's own agent (`set_charter`); the newest one is in force
+// (src/core/charter.ts). Authored in the thread, addressed to no one.
+export const THREAD_CHARTER = 'thread.charter';
 // An agent asked a question that needs a human's decision (an approval of
 // an action, a sign-in, anything else) and its resolution — universal
 // types; today written by the remote engine (src/remote) for the questions
@@ -79,6 +83,7 @@ const CANONICAL_TYPES: ReadonlySet<string> = new Set([
   THREAD_DECIDE,
   THREAD_MESSAGE,
   THREAD_NOTIFICATION,
+  THREAD_CHARTER,
   'tool.call.started',
   'tool.call.completed',
   'tool.call.failed',

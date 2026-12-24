@@ -106,6 +106,8 @@ export type EventPayloads = {
   'thread.finish': { reason?: string; identity?: UserIdentity; source?: string };
   'thread.pause': { identity?: UserIdentity; source?: string };
   'thread.decide': { askId: string; decision: string; identity?: UserIdentity; source?: string };
+  // The charter of the thread, whole: every write replaces the one before.
+  'thread.charter': { text: string };
 
   // Dialogue.
   'user.message': {

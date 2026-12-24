@@ -50,6 +50,7 @@ const probe: TurnAgent = {
   },
   turns: {
     instructions: turnContract => `You are a probe.\n\n${turnContract}`,
+    charter: false,
     model: 'probe-model',
     fallbackModel: null,
     effort: 'high',
@@ -252,4 +253,82 @@ test('the transcript has the agent’s sizes: the snapshot window, the budget of
   await wake(t, crampedRun, threadId, 'first');
   await wake(t, crampedRun, threadId, 'second');
   assert.deepEqual(cramped.requests.map(request => chunksOf(request).length), [1, 1]);
+});
+
+test('a thread that holds a charter reads it whole at the end of its instructions: a write changes the head once, the ping carries the same head', async t => {
+  const threadId = await probeThread();
+  const keeper: TurnAgent = {
+    passport: { ...probe.passport, access: { nodes: ['projects'], addRoot: ['get_event', 'set_charter'] } },
+    turns: { ...probe.turns, charter: true, keepaliveWindowMs: 60_000 },
+  };
+  const charter = 'Goal: probe the charter. Done when the probe says so.';
+  const model = scripted([{ calls: [{ name: 'set_charter', input: { text: charter } }] }, { text: 'Written' }]);
+  const run = createTurnRun(keeper, { threadId, workspaceId: stand.workspaceId }, { anthropicClient: model.client, keepaliveIntervalMs: 10 });
+  t.after(() => run.abort());
+
+  const systemOf = (request: Anthropic.MessageCreateParamsNonStreaming) => (request.system as Anthropic.TextBlockParam[])[0]!.text;
+  const turns = () => model.requests.filter(request => request.max_tokens > 0);
+  const pings = () => model.requests.filter(request => request.max_tokens === 0);
+
+  // Before a charter is written the instructions close with the word that there is none — to the end of the turn that writes it.
+  await wake(t, run, threadId, 'Here is the task');
+  assert.equal(turns().length, 2);
+  for (const request of turns()) {
+    assert.match(systemOf(request), /\n\nThe charter of this thread: none is written yet\.$/);
+  }
+  const [written] = (await logged(threadId)).filter(event => event.type === 'thread.charter');
+  assert.deepEqual([written?.agentName, written?.payload], ['probe', { text: charter }]);
+  const { seq } = await prisma.event.findFirstOrThrow({ where: { threadId, type: 'thread.charter' } });
+
+  // The head the prefix was written under is gone: nothing is kept warm until the next turn.
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(pings().length, 0);
+
+  // The next turn reads the charter whole in its instructions, over a transcript rebuilt once — and the text is not in the transcript.
+  await wake(t, run, threadId, 'Go on');
+  const second = turns()[2]!;
+  assert.ok(systemOf(second).endsWith(`\n\nThe charter of this thread, as event ${seq} wrote it:\n\n<charter>\n${charter}\n</charter>`));
+  assert.equal(chunksOf(second).length, 1);
+  const transcript = chunksOf(second).flatMap(lines);
+  assert.deepEqual(transcript.find(line => line.type === 'tool.call.started'), { seq: transcript.find(line => line.type === 'tool.call.started')!.seq, type: 'tool.call.started', functionName: 'set_charter', input: { chars: charter.length } });
+  const mark = transcript.find(line => line.type === 'thread.charter');
+  assert.deepEqual([mark?.seq, mark?.chars, mark?.text], [Number(seq), charter.length, undefined]);
+  assert.ok(!JSON.stringify(second.messages).includes(charter));
+
+  // The ping is the turn's request up to its prefix: the same instructions, charter included.
+  await t.waitFor(() => assert.ok(pings().length > 0), { timeout: 10_000 });
+  assert.equal(systemOf(pings()[0]!), systemOf(second));
+
+  // The head stands: the turns after the write extend each other again.
+  await wake(t, run, threadId, 'And on');
+  const third = turns()[3]!;
+  assert.equal(systemOf(third), systemOf(second));
+  assert.equal(chunksOf(third).length, 2);
+
+  // The charter does not age: its event far behind the snapshot window, the instructions still carry it.
+  for (let n = 1; n <= 20; n += 1) {
+    await said(threadId, `message ${n}`);
+  }
+  await wake(t, run, threadId, 'Much later');
+  const late = turns().at(-1)!;
+  assert.equal(systemOf(late), systemOf(second));
+  assert.ok(!chunksOf(late).flatMap(lines).some(line => line.type === 'thread.charter'));
+
+  // A second write replaces the first, whole.
+  const rewritten = await appendEvent({ type: 'thread.charter', actor: 'agent', agentName: 'probe', workspaceId: stand.workspaceId, threadId, payload: { text: 'Goal: a new one.' } });
+  assert.ok(rewritten.written);
+  await wake(t, run, threadId, 'The charter changed');
+  assert.ok(systemOf(turns().at(-1)!).endsWith(`as event ${rewritten.event.seq} wrote it:\n\n<charter>\nGoal: a new one.\n</charter>`));
+  assert.ok(!systemOf(turns().at(-1)!).includes(charter));
+});
+
+test('an agent that holds no charter has none in its instructions, whatever its thread wrote', async t => {
+  const threadId = await probeThread();
+  const model = scripted();
+  const written = await appendEvent({ type: 'thread.charter', actor: 'agent', agentName: 'probe', workspaceId: stand.workspaceId, threadId, payload: { text: 'Not for this agent.' } });
+  assert.ok(written.written);
+
+  await wake(t, createTurnRun(probe, { threadId, workspaceId: stand.workspaceId }, { anthropicClient: model.client }), threadId, 'Hello');
+  assert.ok(!JSON.stringify(model.requests[0]).includes('charter of this thread'));
+  assert.ok(!JSON.stringify(model.requests[0]).includes('Not for this agent.'));
 });

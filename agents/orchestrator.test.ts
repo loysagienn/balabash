@@ -2,7 +2,8 @@
 // stand.ts) with the router's real hooks for the threads run on turns: the
 // secretary starts it with spawn_agent like any agent — its thread is a
 // user-facing thread run on turns; its first turn reads the spawn prompt
-// under the orchestrator's role, with its own settings, grant and status;
+// under the orchestrator's role, with its own settings, grant and status,
+// its instructions closed by the charter of the thread;
 // the sub-agent it starts is a headless child of its thread, listed in the
 // status of its next turn. The model is a scripted Anthropic client.
 //
@@ -115,12 +116,14 @@ test('the secretary starts the orchestrator; its turn runs under its own role, s
   const system = (first!.system as Anthropic.TextBlockParam[])[0]!.text;
   assert.match(system, /^You are Balabash's orchestrator, talking to the user directly in a dedicated thread\./);
   assert.match(system, /Use tool calls until you have handled the newest events\./);
+  // The thread holds a charter, and none is written yet: the instructions close with that word.
+  assert.match(system, /\n\nThe charter of this thread: none is written yet\.$/);
   // The agents it can start are the headless ones of its declaration.
-  const startable = system.slice(system.indexOf('Agents you can start:')).split('\n').slice(1).map(line => (JSON.parse(line) as { name: string }).name);
+  const startable = system.slice(system.indexOf('Agents you can start:')).split('\n\n')[0]!.split('\n').slice(1).map(line => (JSON.parse(line) as { name: string }).name);
   assert.deepEqual(startable, ['browser', 'image_generator', 'user_browser']);
   // Its grant: the thread verbs, the workspace and the projects — and no node of the secretary's own.
   const tools = first!.tools!.map(tool => ('name' in tool ? tool.name : ''));
-  for (const name of ['spawn_agent', 'send_to_thread', 'finish_thread', 'cancel_thread', 'end_thread', 'get_event', 'view_file', 'threads_get', 'projects_list']) {
+  for (const name of ['spawn_agent', 'send_to_thread', 'finish_thread', 'cancel_thread', 'end_thread', 'set_charter', 'get_event', 'view_file', 'threads_get', 'projects_list']) {
     assert.ok(tools.includes(name), name);
   }
   assert.ok(tools.some(name => name.startsWith('workspace_')));

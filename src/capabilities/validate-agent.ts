@@ -23,7 +23,7 @@ const ALLOWED_KEYS = new Set([
   'turns',
 ]);
 
-const TURNS_KEYS = new Set(['instructions', 'model', 'fallbackModel', 'effort', 'transcript', 'limits', 'keepaliveWindowMs', 'status']);
+const TURNS_KEYS = new Set(['instructions', 'charter', 'model', 'fallbackModel', 'effort', 'transcript', 'limits', 'keepaliveWindowMs', 'status']);
 
 const SESSION_KEYS = new Set([
   'instructions',
@@ -87,6 +87,7 @@ function checkTurns(declared: unknown, filename: string): void {
   const turns: Record<string, unknown> = {
     instructions: () => '',
     status: () => '',
+    charter: false,
     model: 'configured',
     fallbackModel: null,
     effort: 'high',
@@ -98,6 +99,10 @@ function checkTurns(declared: unknown, filename: string): void {
 
   if (typeof turns.instructions !== 'function' || typeof turns.status !== 'function') {
     throw new Error(`${filename} agent.turns.instructions and agent.turns.status must be functions`);
+  }
+
+  if (typeof turns.charter !== 'boolean') {
+    throw new Error(`${filename} agent.turns.charter must be a boolean`);
   }
 
   if (typeof turns.model !== 'string' || !turns.model.trim()) {
@@ -205,6 +210,11 @@ export function validateAgent(module: Record<string, unknown>, filename: string)
     throw new Error(`${filename} agent.resumable must be a boolean when present`);
   }
 
+  // The charter of a thread is written by the agent whose instructions
+  // carry it: the grant of `set_charter` and `turns.charter` go together.
+  const writesCharter = Array.isArray(access.addRoot) && access.addRoot.includes('set_charter');
+  const charterMismatch = `${filename} set_charter in agent.access.addRoot and agent.turns.charter go together: the agent that holds a charter is the one that writes it`;
+
   // An agent that runs on turns declares `turns` and no session.
   if (candidate.sdk === 'llm') {
     if (candidate.session !== undefined || candidate.resumable !== undefined) {
@@ -213,11 +223,19 @@ export function validateAgent(module: Record<string, unknown>, filename: string)
 
     checkTurns(candidate.turns, filename);
 
+    if (((candidate.turns as Record<string, unknown>).charter === true) !== writesCharter) {
+      throw new Error(charterMismatch);
+    }
+
     return candidate as unknown as AgentDeclaration;
   }
 
   if (candidate.turns !== undefined) {
     throw new Error(`${filename} agent.turns belongs to an agent that runs on turns (sdk llm)`);
+  }
+
+  if (writesCharter) {
+    throw new Error(charterMismatch);
   }
 
   const session = candidate.session;

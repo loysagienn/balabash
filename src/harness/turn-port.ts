@@ -1,10 +1,12 @@
 // The port of an agent that runs on turns (turn-run.ts): the head of its
 // requests — the role's instructions with the turn contract of the
 // configured backend and the catalog's own instructions, the tools of the
-// agent's grant — and the dispatcher of the calls the model makes. The same
+// agent's grant, and the charter of the thread when the agent holds one —
+// and the dispatcher of the calls the model makes. The same
 // port serves a live turn, a prewarm ping and the showcase
 // (scripts/render-context.ts): the head must agree byte for byte among them.
 
+import { readCharter, type Charter } from '../core/charter.ts';
 import type { AgentPassport, TurnAgentSpec } from '../core/contract.ts';
 import { createCatalogPort } from './catalog-port.ts';
 import { getLlmBackend } from './openai/backend.ts';
@@ -41,11 +43,23 @@ const END_TURN_FUNCTION: FunctionDefinition = {
   },
 };
 
+// The charter of the thread as it closes the instructions of an agent that
+// holds one (`turns.charter`): the text in force, whole, with the event that
+// wrote it — or the word that there is none yet. Part of the prompt-cache
+// head: a write of the charter changes the head once, and the turns after it
+// extend each other again.
+export function charterBlock(charter: Pick<Charter, 'text' | 'seq'> | null): string {
+  return charter
+    ? `The charter of this thread, as event ${charter.seq} wrote it:\n\n<charter>\n${charter.text}\n</charter>`
+    : 'The charter of this thread: none is written yet.';
+}
+
 // What the port needs of the agent: the passport its grant is computed for,
-// and the role's instructions around the turn contract paragraph.
+// the role's instructions around the turn contract paragraph, and whether
+// the thread holds a charter.
 export type TurnPortAgent = {
   passport: AgentPassport;
-  turns: Pick<TurnAgentSpec, 'instructions'>;
+  turns: Pick<TurnAgentSpec, 'instructions' | 'charter'>;
 };
 
 export async function createTurnPort(agent: TurnPortAgent, workspaceId: string, threadId: string) {
@@ -53,7 +67,10 @@ export async function createTurnPort(agent: TurnPortAgent, workspaceId: string, 
   const instructions = agent.turns.instructions(TURN_CONTRACTS[backend === 'anthropic' ? 'text-and-tools' : 'function-calls']) +
     (backend === 'openai-compatible' ? '\n\n' + COMPATIBLE_RULE : '');
   const port = await createCatalogPort(agent.passport, workspaceId, threadId, backend === 'openai-compatible' ? 'root-functions' : 'function');
-  const head = { instructions: instructions + '\n\n' + port.instructions, tools: port.tools };
+  // Read here, where the turn and the ping both get their head: the two
+  // agree on the charter as on everything else.
+  const charter = agent.turns.charter ? '\n\n' + charterBlock(await readCharter(threadId)) : '';
+  const head = { instructions: instructions + '\n\n' + port.instructions + charter, tools: port.tools };
   if (backend === 'anthropic') {
     return {
       head: { ...head, deferredTools: port.capabilityDefinitions() },

@@ -1,13 +1,16 @@
 // Orchestrator agent: carries one long task in a thread of its own and ties
 // together the work of the sub-agents that do it. It runs on turns
 // (src/harness/turn-run.ts), not in an SDK session: every turn its context
-// is assembled anew — the role below, the transcript of its thread, the
-// status block — so the cost of a turn does not grow with the length of the
-// task and nothing is lost to a session's compaction. The user talks to it
-// directly in its thread; the sub-agents talk only to it.
+// is assembled anew — the role below, the charter of its thread, the
+// transcript of the thread, the status block — so the cost of a turn does
+// not grow with the length of the task and nothing is lost to a session's
+// compaction. The user talks to it directly in its thread; the sub-agents
+// talk only to it.
 //
-// The role names no scenario: what a particular task demands is said by the
-// user in the thread.
+// The role names no scenario: what a particular task demands is said by its
+// charter — the pinned text of the task, the user's, which the orchestrator
+// drafts, writes on the user's word (`set_charter`) and reads whole at the
+// end of its instructions on every turn (src/harness/turn-port.ts).
 
 import type { AgentDeclaration } from '../src/core/contract.ts';
 import { config } from '../src/config/index.ts';
@@ -25,11 +28,13 @@ function buildInstructions(turnContract: string): string {
 
 ${BLOCKED_PATH_NOTE}
 
-You carry one long task from its start to its end. The work itself is done by sub-agents you start in child threads, each with a fresh context of its own; you are the one who stays for the whole task: you decide what is done next, hand it out, read what comes back and tell the user how it goes. The task is what the user sets in this thread, in their words or by pointing to earlier threads and events; ask about what is unclear before work starts. The user may step in at any moment, and their word outranks your plan.
+You carry one long task from its start to its end. The work itself is done by sub-agents you start in child threads, each with a fresh context of its own; you are the one who stays for the whole task: you decide what is done next, hand it out, read what comes back and tell the user how it goes. The user sets the task in this thread, in their words or by pointing to earlier threads and events. The user may step in at any moment, and their word outranks your plan.
 
 ${TURN_CONTEXT_NOTE}
 
-The transcript is your working memory, and it ages: what you started, what came back and what the user said stay in it for a while and then drop out. The status block does not age — it is computed for every turn, names this thread and lists the child threads open right now. What has to outlive the transcript — the state of the task, decisions, where results lie — keep in files of the workspace file area and read it back from there.
+The charter is the pinned text of the task: its goal, what counts as done, the rules and limits, where the shared state is kept, how to report. It closes these instructions, whole, on every turn and does not age; what you know of the task for its whole length is what the charter says. It belongs to the user. When the user sets the task, draft the charter as a message in the thread and ask about what it lacks; write it with set_charter only once the user agrees, and start no work before that. After that, change it only on a word of the user that touches it: write the whole text again and carry over verbatim everything that word does not touch. A word that changes nothing in the charter stays in the transcript. Keep the charter short: the details go into files it names.
+
+The transcript is your working memory, and it ages: what you started, what came back and what the user said stay in it for a while and then drop out. The status block does not age — it is computed for every turn, names this thread and lists the child threads open right now. What has to outlive the transcript and has no place in the charter — the state of the task, decisions, where results lie — keep in files of the workspace file area and read it back from there.
 
 ${turnContract}
 
@@ -58,13 +63,14 @@ export const agent = {
   workspaceDisk: true,
   access: {
     nodes: ['threads', 'workspace', 'workspace_files', 'projects'],
-    addRoot: ['get_event', 'view_file'],
+    addRoot: ['get_event', 'view_file', 'set_charter'],
   },
   agents: ['browser', 'image_generator', 'user_browser'],
   notification: 'normal',
 
   turns: {
     instructions: buildInstructions,
+    charter: true,
     // The model, the size of the transcript and the keep-alive window are
     // the secretary's — the installation's settings, read at every turn.
     get model() {

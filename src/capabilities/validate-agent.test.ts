@@ -12,6 +12,7 @@ import { validateAgent } from './validate-agent.ts';
 
 const turns = () => ({
   instructions: (turnContract: string) => `You are a probe.\n\n${turnContract}`,
+  charter: false,
   model: 'probe-model',
   fallbackModel: null,
   effort: 'high',
@@ -55,7 +56,7 @@ test('every field of turns is required and typed', () => {
   const bad = (patch: Record<string, unknown>, error: RegExp) => assert.throws(() => load(agent({ turns: { ...turns(), ...patch } })), error);
 
   assert.throws(() => load(agent({ turns: undefined })), /agent\.turns must be an object/);
-  assert.throws(() => load(agent({ turns: { model: 'm' } })), /agent\.turns lacks: instructions, fallbackModel, effort, transcript, limits, keepaliveWindowMs, status/);
+  assert.throws(() => load(agent({ turns: { model: 'm' } })), /agent\.turns lacks: instructions, charter, fallbackModel, effort, transcript, limits, keepaliveWindowMs, status/);
   bad({ extra: 1 }, /agent\.turns has unknown keys: extra/);
   bad({ instructions: 'text' }, /instructions and agent\.turns\.status must be functions/);
   bad({ status: 'text' }, /instructions and agent\.turns\.status must be functions/);
@@ -65,4 +66,14 @@ test('every field of turns is required and typed', () => {
   bad({ transcript: { charLimit: 50_000, maxTotalChars: 0, historyLimit: 400 } }, /agent\.turns\.transcript must give/);
   bad({ limits: { maxIterations: 16 } }, /agent\.turns\.limits must give/);
   bad({ keepaliveWindowMs: -1 }, /agent\.turns\.keepaliveWindowMs must be a non-negative number/);
+});
+
+test('the charter is held by the agent that writes it: turns.charter and the grant of set_charter go together', () => {
+  const together = /set_charter in agent\.access\.addRoot and agent\.turns\.charter go together/;
+
+  assert.ok(load(agent({ access: { nodes: ['projects'], addRoot: ['set_charter'] }, turns: { ...turns(), charter: true } })));
+  assert.throws(() => load(agent({ turns: { ...turns(), charter: true } })), together);
+  assert.throws(() => load(agent({ access: { nodes: ['projects'], addRoot: ['set_charter'] } })), together);
+  assert.throws(() => load(agent({ sdk: 'claude', turns: undefined, session: { instructions: 'x' }, access: { nodes: ['projects'], addRoot: ['set_charter'] } })), together);
+  assert.throws(() => load(agent({ turns: { ...turns(), charter: 'yes' } })), /agent\.turns\.charter must be a boolean/);
 });

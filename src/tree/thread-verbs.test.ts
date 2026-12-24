@@ -649,6 +649,54 @@ describe('end_thread', () => {
   });
 });
 
+describe('set_charter', () => {
+  test('writes the charter of the calling thread, whole: the newest write is the one in force', async () => {
+    const charter = await import('../core/charter.ts');
+    const { threadId, grant } = await child('orchestrator');
+
+    assert.equal(await charter.readCharter(threadId), null);
+
+    assert.equal(await invoke('set_charter', { text: '  Goal: the first.\n\nDone when it is done.  ' }, grant), null);
+    const first = await lastWritten(threadId, 'thread.charter');
+    assert.deepEqual([first.actor, first.agentName, first.targetThreadId, first.payload], ['agent', 'orchestrator', null, { text: 'Goal: the first.\n\nDone when it is done.' }]);
+    assert.deepEqual(await charter.readCharter(threadId), { text: 'Goal: the first.\n\nDone when it is done.', seq: first.seq });
+
+    await invoke('set_charter', { text: 'Goal: the second.' }, grant);
+    const second = await lastWritten(threadId, 'thread.charter');
+    assert.deepEqual(await charter.readCharter(threadId), { text: 'Goal: the second.', seq: second.seq });
+    assert.equal((await written(threadId, 'thread.charter')).length, 2);
+
+    // A charter of exactly the room is taken; the thread is still at work, and its parent heard nothing.
+    await invoke('set_charter', { text: 'x'.repeat(charter.CHARTER_MAX_CHARS) }, grant);
+    assert.equal((await charter.readCharter(threadId))!.text.length, charter.CHARTER_MAX_CHARS);
+    assert.equal((await threads.getThread(threadId))!.status, 'active');
+    assert.equal(await charter.readCharter(stand.mainThreadId), null);
+  });
+
+  test('refuses a blank charter and one over its room, and writes nothing', async () => {
+    const charter = await import('../core/charter.ts');
+    const { threadId, grant } = await child('orchestrator');
+
+    await refuses(invoke('set_charter', { text: '  \n ' }, grant), 'invalid_input', /text is blank/);
+    await refuses(
+      invoke('set_charter', { text: 'x'.repeat(charter.CHARTER_MAX_CHARS + 1) }, grant),
+      'invalid_input',
+      /text is 20001 characters: a charter holds up to 20000\. .*move the details into a file of the workspace file area and name the file in the charter/,
+    );
+    await refuses(invoke('set_charter', {}, grant), 'invalid_input', /text/);
+    assert.deepEqual(await written(threadId, 'thread.charter'), []);
+  });
+
+  test('is granted to the orchestrator alone', async () => {
+    const { agentGrantPolicy, getAgents, isRemoteAgent, passport } = await import('../capabilities/agent-catalog.ts');
+    const vertex = tree.catalog().vertices.get('set_charter')!;
+    const holders = ['coordinator', ...getAgents().filter(agent => !isRemoteAgent(agent)).map(agent => agent.name)]
+      .filter(name => agentGrantPolicy(passport(name)!, ['describe', 'call']).allows(vertex));
+
+    assert.deepEqual(holders, ['orchestrator']);
+  });
+});
+
 describe('fetch_thread_file', () => {
   test('brings a file of the session into storage and shows it in the thread', async () => {
     const { threadId, ref } = await remoteChild();

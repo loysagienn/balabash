@@ -30,7 +30,7 @@ import { createCodexPort } from '../src/harness/codex-sdk/catalog-bridge.ts';
 import { deferredTool } from '../src/harness/anthropic/turn.ts';
 import { openingBlocks } from '../src/harness/anthropic/content.ts';
 import { coordinatorPort } from '../src/coordinator/port.ts';
-import { createTurnPort } from '../src/harness/turn-port.ts';
+import { charterBlock, createTurnPort } from '../src/harness/turn-port.ts';
 import { getMainThread } from '../src/core/threads.ts';
 import { startTree } from '../src/tree/index.ts';
 
@@ -41,6 +41,11 @@ const OUT_DIR = path.resolve('data', 'showcase');
 // text prompt, so one placeholder shows any template's real shape.
 
 const SAMPLE_PROMPT = '<prompt>';
+
+// The same for a charter: the showcase has no thread to read one from, so
+// the instructions close with the word that none is written; the block of a
+// written one is shown apart, around a placeholder.
+const SAMPLE_CHARTER = { text: '<the text of the charter>', seq: 0n };
 
 // ---------------------------------------------------------------------------
 // Rendering
@@ -143,10 +148,13 @@ function renderRemoteAgent(declaration: RemoteAgentDeclaration): string {
 // What a turn of an agent that runs on turns starts from, after its title:
 // the head of the request and a sample of the status tail, then the
 // functions and the first opening of every granted vertex.
-async function renderTurnSections(port: Awaited<ReturnType<typeof createTurnPort>>, statusSample: string): Promise<string[]> {
+async function renderTurnSections(port: Awaited<ReturnType<typeof createTurnPort>>, statusSample: string, charter = false): Promise<string[]> {
   const { head, sampleOpenings } = port;
   const sections = [
     renderSection('Instructions (prompt-cache head)', head.instructions),
+    ...(charter
+      ? [renderSection('The end of the instructions once a charter is written (rendered with a placeholder charter)', charterBlock(SAMPLE_CHARTER))]
+      : []),
     renderSection(
       'Status tail (format sample, rendered fresh every turn)',
       `\`\`\`\n${statusSample}\n\`\`\``,
@@ -201,6 +209,7 @@ async function renderTurnAgent(declaration: TurnAgentDeclaration, workspaceId: s
     ...(children.length ? [`- spawnable sub-agents: ${children.join(', ')}`] : []),
     `- model: ${turns.model}`,
     `- effort: ${turns.effort}`,
+    ...(turns.charter ? ['- charter: the thread holds one, written with set_charter'] : []),
     `- transcript: ${turns.transcript.charLimit} chars rebuilt, ${turns.transcript.maxTotalChars} chars accumulated, ${turns.transcript.historyLimit} events`,
     `- turn limits: ${turns.limits.maxIterations} requests, ${turns.limits.maxOutputTokens} response tokens`,
   ].join('\n');
@@ -210,6 +219,7 @@ async function renderTurnAgent(declaration: TurnAgentDeclaration, workspaceId: s
     ...(await renderTurnSections(
       await createTurnPort({ passport: declaration, turns }, workspaceId, 'showcase'),
       await turns.status({ workspaceId, threadId: 'showcase' }),
+      turns.charter,
     )),
   ];
 

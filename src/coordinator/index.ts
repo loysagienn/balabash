@@ -47,6 +47,7 @@ export const secretary: TurnAgent = {
   passport: coordinator,
   turns: {
     instructions: buildCoordinatorInstructions,
+    charter: false,
     get model() {
       return config.mainModel;
     },

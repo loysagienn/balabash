@@ -233,6 +233,11 @@ export type TurnAgentSpec = {
   // configured backend (src/harness/turn-port.ts) — part of the prompt-cache
   // head: keep the text byte-stable.
   instructions: (turnContract: string) => string;
+  // The thread holds a charter: the pinned text of its task (the newest
+  // thread.charter of the thread, src/core/charter.ts) closes the
+  // instructions of every turn, whole. The agent writes it with
+  // `set_charter`, a capability its passport grants.
+  charter: boolean;
   // The model of a turn, and the one a turn is retried on when the backend
   // could not serve the first (null — no retry).
   model: string;

@@ -74,6 +74,7 @@ const probe: TurnAgent = {
   },
   turns: {
     instructions: turnContract => `You are a probe.\n\n${turnContract}`,
+    charter: false,
     model: 'probe-model',
     fallbackModel: null,
     effort: 'high',

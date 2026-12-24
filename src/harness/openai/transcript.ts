@@ -280,10 +280,14 @@ const renderers: Record<string, Renderer> = {
 
   // Tool calls: started/completed/failed are not correlated with each other.
   // callId is internal correlation and is not rendered.
-  'tool.call.started': payload => ({
-    functionName: payload.functionName,
-    input: payload.input,
-  }),
+  // The text of a charter stays out of the transcript — the one in force
+  // stands in the instructions: the call that writes it shows its length.
+  'tool.call.started': payload => {
+    const { functionName, input } = payload;
+    const text = functionName === 'set_charter' ? asObject(input).text : undefined;
+
+    return { functionName, input: typeof text === 'string' ? { chars: text.length } : input };
+  },
 
   // payload: { callId, functionName, serverName?, toolName?, result }. The
   // strict reading rule (§9): structuredContent is primary — when present
@@ -415,6 +419,14 @@ const renderers: Record<string, Renderer> = {
       askId: payload.askId,
       decision: payload.decision,
     }),
+
+  // A write of the thread's charter: the mark of the moment and the length
+  // of the text, never the text — the charter in force stands whole in the
+  // instructions, and this version reads by its seq.
+  'thread.charter': payload => ({
+    chars: typeof payload.text === 'string' ? payload.text.length : 0,
+    note: 'the charter was written here; the one in force stands in your instructions',
+  }),
 
   'thread.notification': payload => ({
     level: payload.level,

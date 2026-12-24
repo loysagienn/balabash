@@ -1,5 +1,6 @@
 // The verbs of a thread, capabilities of the root: what a thread says to
-// whoever it talks to and how it ends (`send_message`, `end_thread`), and
+// whoever it talks to, how it ends and the charter it holds (`send_message`,
+// `end_thread`, `set_charter`), and
 // how it operates its children (`spawn_agent`, `send_to_thread`,
 // `finish_thread`, `cancel_thread`, `fetch_thread_file`).
 //
@@ -16,7 +17,8 @@ import { CapabilityError, FileId, FileRef, JsonObject, capability, type CallCont
 import { isRemoteAgent, isTurnAgent, spawnHeadless, startable } from '../capabilities/agent-catalog.ts';
 import { appendEvent, type AppendResult } from '../core/append.ts';
 import type { ContentBlock, FileRef as StoredFile, JsonObject as Json, RemoteAgentDeclaration, Thread } from '../core/contract.ts';
-import { AppendError, THREAD_CANCEL, THREAD_FINISH, THREAD_MESSAGE, type AppendInput } from '../core/envelope.ts';
+import { CHARTER_MAX_CHARS } from '../core/charter.ts';
+import { AppendError, THREAD_CANCEL, THREAD_CHARTER, THREAD_FINISH, THREAD_MESSAGE, type AppendInput } from '../core/envelope.ts';
 import { callAuthor } from './call-author.ts';
 import { fileContentBlock, messageFile } from '../core/file-blocks.ts';
 import { leaveReport } from '../core/thread-end.ts';
@@ -249,6 +251,40 @@ const endThread = capability({
       summary: { text, ...(files.length ? { fileIds: files.map(file => file.id) } : {}) },
       friction: NOTHING_IN_THE_WAY.test(friction) ? null : friction,
       ...(project ? { project } : {}),
+    });
+
+    return null;
+  },
+});
+
+// The charter of the calling thread (src/core/charter.ts): the event is the
+// whole of the write — who reads the charter reads the newest one.
+const setCharter = capability({
+  name: 'set_charter',
+  summary: 'Write the charter of this thread, whole',
+  description:
+    'Write the charter of this thread, whole: the pinned text of its task, which stands in your instructions from the next turn on. The text replaces the charter written before, so pass the whole charter every time.',
+  input: z.strictObject({
+    text: z.string().describe(`The whole charter, up to ${CHARTER_MAX_CHARS} characters.`),
+  }),
+  output: z.null(),
+  async run(input, ctx) {
+    const thread = await callingThread(ctx.caller);
+    const text = said('text', input.text);
+
+    if (text.length > CHARTER_MAX_CHARS) {
+      throw new CapabilityError(
+        'invalid_input',
+        `text is ${text.length} characters: a charter holds up to ${CHARTER_MAX_CHARS}. Keep in it what has to stand before you on every turn, move the details into a file of the workspace file area and name the file in the charter.`,
+      );
+    }
+
+    await write({
+      type: THREAD_CHARTER,
+      ...callAuthor(ctx),
+      workspaceId: thread.workspaceId,
+      threadId: thread.id,
+      payload: { text },
     });
 
     return null;
@@ -573,4 +609,4 @@ const fetchThreadFile = capability({
   },
 });
 
-export const threadVerbs = { sendMessage, endThread, spawnAgent, sendToThread, finishThread, cancelThread, fetchThreadFile };
+export const threadVerbs = { sendMessage, endThread, setCharter, spawnAgent, sendToThread, finishThread, cancelThread, fetchThreadFile };
