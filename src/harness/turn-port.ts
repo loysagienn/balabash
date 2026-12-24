@@ -83,9 +83,9 @@ export async function createTurnPort(agent: TurnPortAgent, workspaceId: string, 
     head: { ...head, tools: [...port.tools, END_TURN_FUNCTION] },
     sampleOpenings: port.sampleOpenings,
     grantKey: port.grantKey,
-    dispatch: (call: FunctionCall, openings: CatalogOpeningContext) =>
+    dispatch: (call: FunctionCall, openings: CatalogOpeningContext, signal?: AbortSignal) =>
       call.name === END_TURN_FUNCTION.name
         ? { kind: 'end' as const }
-        : port.dispatch(call, openings),
+        : port.dispatch(call, openings, signal),
   };
 }

@@ -77,10 +77,17 @@ function runDetails(run: ProgramRun): JsonObject {
 // The entry point for direct catalog calls from a port. The port supplies
 // decoded arguments; the catalog validates them, including a malformed
 // argument string passed through verbatim by a wire adapter.
+//
+// `signal` is the caller's word that the work the call belongs to was cut (a
+// turn stopped, its thread ended). It stops a program: the run ends as
+// aborted, the calls it had not started start no more and the ones in flight
+// are cancelled with it (src/catalog/program.ts). A capability called
+// directly runs to its end — one call in flight finishes, nothing follows it.
 export async function dispatchCatalogCall(
   grant: Grant,
   connections: ConnectionsPort,
   call: Pick<Call, 'callId' | 'name' | 'input'>,
+  signal?: AbortSignal,
 ) {
   const { callId, name, input } = call;
   let opened: DescribeValue | undefined;
@@ -95,6 +102,7 @@ export async function dispatchCatalogCall(
         connections,
         start: { id: callId, startedAt: new Date() },
         record: outcome => { run = runDetails(outcome); },
+        ...(signal ? { signal } : {}),
       });
     }
     return invokeCapability(grant, name, input, { connections });

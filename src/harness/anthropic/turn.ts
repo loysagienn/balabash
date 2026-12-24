@@ -12,7 +12,9 @@
 // - Iterations are stateless: every request carries the whole conversation
 //   — the prompt's chunks, then the status, then each response's content
 //   echoed back verbatim (thinking blocks included, the API needs them
-//   unchanged) followed by all its tool results in one user message.
+//   unchanged) followed by all its tool results in one user message. What
+//   arrived in the thread meanwhile (`arrivals`) closes that message as a
+//   text block, after the results and their notes.
 // - The prompt cache is a prefix match at explicit breakpoints: one on the
 //   instructions (the end of the static head: tools + system), the last
 //   two chunks and any trailing opening, all with the 1-hour TTL. The status
@@ -26,7 +28,7 @@
 
 import type Anthropic from '@anthropic-ai/sdk';
 import { TurnCut } from '../turn-contract.ts';
-import type { DispatchResult, FunctionCall, FunctionDefinition, PrewarmPrompt, RequestHead, TurnLimits, TurnOutcome, TurnPrompt } from '../turn-contract.ts';
+import type { DispatchResult, FunctionCall, FunctionDefinition, PrewarmPrompt, RequestHead, TurnArrivals, TurnLimits, TurnOutcome, TurnPrompt } from '../turn-contract.ts';
 import { getAnthropicClient } from './client.ts';
 import { catalogBlocks, openingBlocks } from './content.ts';
 import type { startLlmRequestMetrics } from './llm-metrics.ts';
@@ -104,6 +106,9 @@ type RunTurnOptions = RequestHead & {
   // A text block of a response: the model's message to the user, delivered
   // before the tool calls of the same response are dispatched.
   deliverText: (text: string) => Promise<void>;
+  // What arrived in the thread meanwhile, asked before every request that
+  // follows the calls of a response (TurnArrivals).
+  arrivals?: () => Promise<TurnArrivals | null>;
   // Raised to cut the turn (TurnCut).
   signal?: AbortSignal;
   // Test seam: the client, the configured one by default.
@@ -118,12 +123,14 @@ function describeStop(message: Anthropic.Message): string {
   return details ? `${message.stop_reason} (${details.category ?? 'uncategorized'}: ${details.explanation ?? 'no explanation'})` : String(message.stop_reason);
 }
 
-export async function runTurn({ model, instructions, tools, deferredTools, effort, limits, prompt, metrics, dispatch, deliverText, signal, deps }: RunTurnOptions): Promise<TurnOutcome> {
+export async function runTurn({ model, instructions, tools, deferredTools, effort, limits, prompt, metrics, dispatch, deliverText, arrivals, signal, deps }: RunTurnOptions): Promise<TurnOutcome> {
   const client: AnthropicTurnClient = deps?.client ?? getAnthropicClient();
   const head: RequestHead = { model, instructions, tools, deferredTools, effort };
 
   const messages: Anthropic.MessageParam[] = toMessages(prompt);
   let firstResponseId: string | undefined;
+  // What the request about to go out carries of the thread's arrivals.
+  let arrived: TurnArrivals | null = null;
 
   for (let iteration = 1; ; iteration += 1) {
     if (signal?.aborted) {
@@ -149,6 +156,10 @@ export async function runTurn({ model, instructions, tools, deferredTools, effor
     if (response.stop_reason === 'max_tokens' || response.stop_reason === 'refusal' || response.stop_reason === 'model_context_window_exceeded') {
       throw new Error(`Anthropic response ${response.id} stopped: ${describeStop(response)}`);
     }
+
+    // The model answered the request that carried the arrivals.
+    arrived?.delivered();
+    arrived = null;
 
     const text = response.content
       .filter((block): block is Anthropic.TextBlock => block.type === 'text')
@@ -188,10 +199,13 @@ export async function runTurn({ model, instructions, tools, deferredTools, effor
       if (note) notes.push(note);
     }
 
+    arrived = (await arrivals?.()) ?? null;
+
     // The response echoed back verbatim (thinking blocks included), then all
-    // its tool results in one user message — the shape the API expects.
+    // its tool results in one user message — the shape the API expects — and
+    // after them what arrived in the thread meanwhile.
     messages.push({ role: 'assistant', content: response.content });
-    messages.push({ role: 'user', content: [...results, ...notes] });
+    messages.push({ role: 'user', content: [...results, ...notes, ...(arrived ? [{ type: 'text' as const, text: arrived.text }] : [])] });
   }
 }
 

@@ -9,7 +9,7 @@ import * as openai from './openai/turn.ts';
 import { startLlmRequestMetrics as startOpenaiMetrics } from './openai/llm-metrics.ts';
 import * as anthropic from './anthropic/turn.ts';
 import { startLlmRequestMetrics as startAnthropicMetrics } from './anthropic/llm-metrics.ts';
-import type { DispatchResult, FunctionCall, LlmRequestContext, PrewarmPrompt, RequestHead, TurnLimits, TurnOutcome, TurnPrompt } from './turn-contract.ts';
+import type { DispatchResult, FunctionCall, LlmRequestContext, PrewarmPrompt, RequestHead, TurnArrivals, TurnLimits, TurnOutcome, TurnPrompt } from './turn-contract.ts';
 
 export type TurnRunOptions = RequestHead & {
   limits: TurnLimits;
@@ -19,6 +19,10 @@ export type TurnRunOptions = RequestHead & {
   // A text answer of the model, where the backend allows one (Anthropic):
   // the run delivers it as the agent's own message.
   deliverText: (text: string) => Promise<void>;
+  // What arrived in the thread since the model was last shown its log: asked
+  // between the calls of a response and the next request, null when there is
+  // nothing to tell (TurnArrivals).
+  arrivals?: () => Promise<TurnArrivals | null>;
   // Response id of the thread's previous request with this prefix; the
   // OpenAI driver asks the server for prompt-cache diagnostics against it.
   cacheComparisonResponseId?: string | null;

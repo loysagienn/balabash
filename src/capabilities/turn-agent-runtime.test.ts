@@ -8,7 +8,9 @@
 // descendants and no turn follows; a boot leaves the thread alone, settles
 // the `run` a dead process left and wakes it with system.restarted, on which
 // its run rises again; the restart's window names it among the busy threads
-// while its turn is in flight. The model is a scripted Anthropic client.
+// while its turn is in flight; an event that arrives while a turn runs reaches
+// the model with the results of its calls and starts no turn of its own. The
+// model is a scripted Anthropic client.
 //
 // Run: npm test  (node:test, native type stripping — no build needed).
 
@@ -37,6 +39,12 @@ let router: Consumer;
 // request is recorded.
 const requests: Anthropic.MessageCreateParamsNonStreaming[] = [];
 const script: Step[] = [];
+
+// A program that waits and then speaks: the message is its new action. The
+// wait outlasts the router's way from a command to the run (two polls for a
+// cancel: the command, then the terminal it wrote).
+const PROGRAM_WAIT_MS = 4000;
+const programThatSpeaks = (text: string): string => `const until = Date.now() + ${PROGRAM_WAIT_MS}; while (Date.now() < until) {} await call('send_message', { text: '${text}' }); return 'done';`;
 
 // A promise to hold a request with, and its release.
 function held(): { hold: Promise<void>; release: () => void } {
@@ -417,4 +425,248 @@ test('the restart’s window names a child thread with a turn in flight among th
     release();
     restarts.stop();
   }
+});
+
+// What a request carried of the thread's arrivals: the entries after the
+// head line of the text that closes its last message, the time marker left out.
+function arrivalsOf(request: Anthropic.MessageCreateParamsNonStreaming): Array<Record<string, unknown>> | null {
+  const blocks = request.messages.at(-1)!.content as Array<{ type: string; text?: string }>;
+  const last = blocks.at(-1)!;
+
+  if (last.type !== 'text') {
+    return null;
+  }
+
+  const [head, ...lines] = last.text!.split('\n');
+
+  assert.equal(head, 'Events that arrived in your thread while this turn runs:');
+
+  return lines.map(line => JSON.parse(line)).filter(line => line.type !== 'system.time');
+}
+
+// A command of the user to a child of the thread: it lies in the thread's own log and wakes the child, not the thread.
+async function commandChild(type: string, threadId: string, childId: string, payload: JsonObject = {}): Promise<Event> {
+  const result = await appendEvent({ type, actor: 'user', workspaceId: stand.workspaceId, threadId, targetThreadId: childId, payload });
+
+  assert.ok(result.written);
+
+  return result.event;
+}
+
+test('an event that arrives while a turn runs reaches the model with the results of its calls — with what else arrived, without the agent’s own doing — and starts no turn', async () => {
+  const thread = await startProbe();
+  const child = await threads.startThread({ workspaceId: stand.workspaceId, parentThreadId: thread.id, agent: 'browser', title: 'Child', input: 'Look', headless: true, actor: 'agent', agentName: 'probe' });
+  const before = requests.length;
+  const first = held();
+
+  script.push({ hold: first.hold, text: 'Looking', calls: [{ name: 'projects_list' }] }, { text: 'Changed course' });
+  const work = await said(thread.id, 'Work');
+  await until(() => requests.length === before + 1, 'the request in flight');
+
+  // While the model answers: the user's command to the child, which wakes nothing here, then the user's word, twice —
+  // the second one is still on its way through the router when the turn goes on.
+  await commandChild('thread.finish', thread.id, child.id, { reason: 'finished_by_user' });
+  await routed(await said(thread.id, 'Stop that'));
+  const quick = await said(thread.id, 'And quickly');
+  first.release();
+  await idle(thread.id, work.seq);
+  await routed(quick);
+  await new Promise(resolve => setTimeout(resolve, 150));
+
+  // Two requests, and neither word started a third.
+  assert.equal(requests.length, before + 2);
+  assert.equal(turnRun.threadsWithActiveTurns().includes(thread.id), false);
+
+  const second = requests[before + 1]!;
+  const blocks = second.messages.at(-1)!.content as Array<{ type: string }>;
+
+  assert.deepEqual(blocks.map(block => block.type), ['tool_result', 'text']);
+  // In the log's order; the agent's own message and call are not among them.
+  assert.deepEqual(arrivalsOf(second)!.map(line => [line.type, line.text ?? line.targetThreadId, line.from]), [
+    ['thread.finish', child.id, undefined],
+    ['user.message', 'Stop that', 'Operator'],
+    ['user.message', 'And quickly', 'Operator'],
+  ]);
+  assert.deepEqual((await logged(thread.id, work.seq)).map(event => event.type), [
+    'session.state:run', 'thread.finish', 'user.message', 'user.message', 'agent.message', 'tool.call.started', 'tool.call.completed', 'agent.message', 'session.state:wait',
+  ]);
+
+  // The next turn reads all of it in the transcript, each event once and in its place.
+  script.push({});
+  const next = await said(thread.id, 'And now?');
+  await idle(thread.id, next.seq);
+  assert.equal(requests.length, before + 3);
+  assert.deepEqual(transcriptOf(requests.at(-1)!).slice(-8).map(line => [line.type, line.text ?? line.functionName ?? line.targetThreadId]), [
+    ['thread.finish', child.id],
+    ['user.message', 'Stop that'],
+    ['user.message', 'And quickly'],
+    ['agent.message', 'Looking'],
+    ['tool.call.started', 'projects_list'],
+    ['tool.call.completed', 'projects_list'],
+    ['agent.message', 'Changed course'],
+    ['user.message', 'And now?'],
+  ]);
+});
+
+test('an event that wakes nothing is not shown by itself, and one that arrives during the last request of a turn starts the next turn', async () => {
+  const thread = await startProbe();
+  const child = await threads.startThread({ workspaceId: stand.workspaceId, parentThreadId: thread.id, agent: 'browser', title: 'Child', input: 'Look', headless: true, actor: 'agent', agentName: 'probe' });
+  const before = requests.length;
+  const first = held();
+  const last = held();
+
+  script.push({ hold: first.hold, calls: [{ name: 'projects_list' }] }, { hold: last.hold, text: 'Done' }, { text: 'Heard' });
+  const work = await said(thread.id, 'Work');
+  await until(() => requests.length === before + 1, 'the request in flight');
+
+  // Nothing woke the run: the command to the child waits for the transcript of the next turn.
+  await routed(await commandChild('thread.finish', thread.id, child.id, { reason: 'finished_by_user' }));
+  first.release();
+  await until(() => requests.length === before + 2, 'the last request in flight');
+  assert.equal(arrivalsOf(requests[before + 1]!), null);
+
+  // The word comes when no call is left to carry it: it is the next turn's.
+  const word = await said(thread.id, 'One more thing');
+  await routed(word);
+  last.release();
+  await until(() => requests.length === before + 3, 'the turn of the word');
+  await idle(thread.id, word.seq);
+
+  const lines = transcriptOf(requests[before + 2]!);
+
+  assert.deepEqual(lines.slice(-5).map(line => [line.type, line.text ?? line.functionName ?? line.targetThreadId]), [
+    ['thread.finish', child.id],
+    ['tool.call.started', 'projects_list'],
+    ['tool.call.completed', 'projects_list'],
+    ['user.message', 'One more thing'],
+    ['agent.message', 'Done'],
+  ]);
+  assert.equal(requests.length, before + 3);
+});
+
+test('the calls of a turn cannot push an event that arrived during it out of the model’s sight', async () => {
+  for (const kind of ['user.message', 'thread.finish'] as const) {
+    const thread = await startProbe();
+    const before = requests.length;
+    const first = held();
+    // One response whose calls write more than the transcript's whole budget.
+    const calls = Array.from({ length: 12 }, (_, index) => ({ name: 'projects_list', input: { junk: `${index}:` + 'x'.repeat(6000) } }));
+
+    script.push({ hold: first.hold, calls }, {});
+    const work = await said(thread.id, 'Work');
+    await until(() => requests.length === before + 1, 'the request in flight');
+
+    const input = kind === 'user.message' ? await said(thread.id, 'Stop everything') : await command('thread.finish', thread.id, { reason: 'finished_by_user' });
+
+    await routed(input);
+    first.release();
+    await idle(thread.id, work.seq);
+
+    assert.equal(requests.length, before + 2);
+    const [arrived] = arrivalsOf(requests[before + 1]!)!;
+
+    if (kind === 'user.message') {
+      assert.deepEqual([arrived!.type, arrived!.text], ['user.message', 'Stop everything']);
+    } else {
+      assert.equal(arrived!.type, 'thread.finish');
+      assert.match(String(arrived!.request), /^\[The user asks you to finish this thread\]/);
+    }
+  }
+});
+
+test('Stop and a cancel stop a program in flight: it starts no new action', async () => {
+  // Stop: the program ends as aborted, its call fails, the turn is cut and the run stays.
+  {
+    const thread = await startProbe();
+    const before = requests.length;
+
+    script.push({ calls: [{ name: 'run_program', input: { code: programThatSpeaks('Said after Stop') } }] }, { text: 'never said' });
+    const work = await said(thread.id, 'Work');
+    await until(async () => (await logged(thread.id, work.seq)).some(event => event.type === 'tool.call.started'), 'the program to start');
+    await routed(await command('thread.interrupt', thread.id));
+    await idle(thread.id, work.seq);
+    // Past the moment the program would have spoken.
+    await new Promise(resolve => setTimeout(resolve, PROGRAM_WAIT_MS));
+
+    const tail = await logged(thread.id, work.seq);
+
+    assert.deepEqual(tail.map(event => event.type), ['session.state:run', 'tool.call.started', 'tool.call.failed', 'session.state:wait']);
+    assert.match(String((tail[2]!.payload.error as { message: string }).message), /The program was stopped before it ended: its run was cancelled/);
+    assert.equal(requests.length, before + 1);
+    assert.equal((await threads.getThread(thread.id))?.status, 'active');
+  }
+
+  // A cancel: nothing of the program after the terminal but the end of its own call.
+  {
+    const thread = await startProbe();
+
+    script.push({ calls: [{ name: 'run_program', input: { code: programThatSpeaks('Said after the cancel') } }] });
+    const work = await said(thread.id, 'Work');
+    await until(async () => (await logged(thread.id, work.seq)).some(event => event.type === 'tool.call.started'), 'the program to start');
+    await command('thread.cancel', thread.id, { reason: 'cancelled_by_user' });
+    await until(() => runs.getRun(thread.id) === null, 'the run to be dropped');
+    await until(() => !turnRun.threadsWithActiveTurns().includes(thread.id), 'the cut turn to unwind');
+    await new Promise(resolve => setTimeout(resolve, PROGRAM_WAIT_MS));
+
+    assert.deepEqual((await logged(thread.id, work.seq)).map(event => event.type), ['session.state:run', 'tool.call.started', 'thread.cancelled', 'tool.call.failed']);
+  }
+});
+
+const WITHDRAWN = 'The report you left with end_thread is withdrawn and this thread stays open: a message of the user arrived before the thread ended.';
+
+test('a thread does not end over a word of the user its model has not been shown: the report is withdrawn and the word is the next turn', async () => {
+  const thread = await startProbe();
+  const before = requests.length;
+  const last = held();
+
+  script.push({ calls: [{ name: 'end_thread', input: REPORT }] }, { hold: last.hold, text: 'Goodbye' }, { text: 'Staying' });
+  const finish = await said(thread.id, 'Finish');
+  await until(() => requests.length === before + 2, 'the last request in flight');
+
+  // The word comes while the model says its goodbye: no call is left to carry it.
+  const word = await said(thread.id, 'Wait, keep it open');
+  last.release();
+  await until(() => requests.length === before + 3, 'the turn of the word');
+  await idle(thread.id, word.seq);
+
+  assert.equal((await threads.getThread(thread.id))?.status, 'active');
+  assert.ok(!(await logged(thread.id, finish.seq)).some(event => event.type === 'thread.completed'));
+  // The next turn reads the word in the transcript and, in its status, why the thread is still here.
+  const next = requests[before + 2]!;
+
+  assert.equal(transcriptOf(next).find(line => line.type === 'user.message' && line.text === 'Wait, keep it open')?.from, 'Operator');
+  assert.deepEqual(next.messages.at(-1), { role: 'system', content: `[probe status of ${thread.id}]\n${WITHDRAWN}` });
+
+  // The status says it once; the thread ends when its model ends it again.
+  script.push({ calls: [{ name: 'end_thread', input: REPORT }] }, { text: 'Goodbye again' });
+  const again = await said(thread.id, 'Now finish');
+  await until(async () => (await threads.getThread(thread.id))?.status === 'completed', 'the thread to complete');
+  assert.deepEqual(requests.at(-2)!.messages.find(message => message.role === 'system'), { role: 'system', content: `[probe status of ${thread.id}]` });
+  assert.ok((await logged(thread.id, again.seq)).some(event => event.type === 'thread.completed'));
+});
+
+test('a word of the user that reaches the model after end_thread in the same turn takes the report back', async () => {
+  const thread = await startProbe();
+  const before = requests.length;
+  const first = held();
+
+  script.push({ hold: first.hold, calls: [{ name: 'end_thread', input: REPORT }] }, { text: 'Staying' });
+  const finish = await said(thread.id, 'Finish');
+  await until(() => requests.length === before + 1, 'the request in flight');
+  await routed(await said(thread.id, 'Wait, keep it open'));
+  first.release();
+  await idle(thread.id, finish.seq);
+
+  // The word rode with the result of end_thread, and with it the fact that the report is gone.
+  assert.equal(requests.length, before + 2);
+  const blocks = requests[before + 1]!.messages.at(-1)!.content as Array<{ type: string; text?: string }>;
+  const lines = blocks.at(-1)!.text!.split('\n');
+
+  assert.equal(lines[0], 'Events that arrived in your thread while this turn runs:');
+  assert.equal(lines.at(-1), WITHDRAWN);
+  assert.equal(JSON.parse(lines.at(-2)!).text, 'Wait, keep it open');
+  assert.equal((await threads.getThread(thread.id))?.status, 'active');
+  assert.deepEqual((await logged(thread.id, finish.seq)).map(event => event.type), [
+    'session.state:run', 'user.message', 'tool.call.started', 'tool.call.completed', 'agent.message', 'session.state:wait',
+  ]);
 });

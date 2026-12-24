@@ -261,13 +261,16 @@ type RestartModuleHooks = {
   onRestartWindow(): Promise<void>;
   // How often the safe window is polled; the tests shorten it.
   pollIntervalMs?: number;
+  // How long a request waits before its workspace is told what holds it;
+  // the tests shorten it.
+  pendingNotifyAfterMs?: number;
 };
 
-export function startRestartModule({ isBusy, turnThreads, hasProgramWork, hasRemoteWork, hasDeliveryWork, onRestartWindow, pollIntervalMs = POLL_INTERVAL_MS }: RestartModuleHooks): Consumer {
+export function startRestartModule({ isBusy, turnThreads, hasProgramWork, hasRemoteWork, hasDeliveryWork, onRestartWindow, pollIntervalMs = POLL_INTERVAL_MS, pendingNotifyAfterMs = PENDING_NOTIFY_AFTER_MS }: RestartModuleHooks): Consumer {
   let exiting = false;
 
   const notifyLongPending = async (current: PendingRestart, blockedBy: string[]): Promise<void> => {
-    if (current.notified || !current.workspaceId || Date.now() - current.requestedAt.getTime() < PENDING_NOTIFY_AFTER_MS) {
+    if (current.notified || !current.workspaceId || Date.now() - current.requestedAt.getTime() < pendingNotifyAfterMs) {
       return;
     }
 
@@ -307,13 +310,19 @@ export function startRestartModule({ isBusy, turnThreads, hasProgramWork, hasRem
     const busyThreads = [...(await listBusyRunThreads()), ...turnBusy];
     const blockedBy: string[] = [];
 
+    // What holds the restart is told to the requester's workspace (the
+    // long-pending notification): its own threads by name, another
+    // workspace's as a count — the rule of the status view above
+    // (getPendingRestart).
     if (busyThreads.length) {
-      blockedBy.push(
-        `an agent turn in flight in ${busyThreads.length} thread(s): ${busyThreads
-          .slice(0, 5)
-          .map(thread => thread.title ?? thread.agent)
-          .join(', ')}`,
-      );
+      const own = busyThreads.filter(thread => thread.workspaceId === current.workspaceId);
+      const others = busyThreads.length - own.length;
+      const parts = [
+        ...(own.length ? [`${own.length} thread(s): ${own.slice(0, 5).map(thread => thread.title ?? thread.agent).join(', ')}`] : []),
+        ...(others ? [`${others} thread(s) of other workspaces`] : []),
+      ];
+
+      blockedBy.push(`an agent turn in flight in ${parts.join(' and ')}`);
     }
 
     // A turn in flight that is no child thread's is a main thread's.

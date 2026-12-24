@@ -208,6 +208,54 @@ describe('anthropic runTurn', () => {
     await assert.rejects(runTurn({ ...head, metrics, dispatch, deliverText, deps: { client: refusing } }), /stopped: refusal \(cyber: no\)/);
     assert.equal(delivered.length, 0);
   });
+
+  it('hands the model what arrived in the thread after the results of its calls, and says so once that request is answered', async () => {
+    const { client, requests } = makeClient([{ calls: [{ name: leaf.name, id: 'a' }] }, { calls: [{ name: leaf.name, id: 'b' }] }, {}]);
+    const { dispatch } = dispatcher({ [leaf.name]: { kind: 'catalog', text: '[]' } });
+    const { deliverText } = collector();
+    const marks: string[] = [];
+    const queue = [{ text: 'arrived: one', delivered: () => void marks.push(`delivered after request ${requests.length}`) }];
+    const arrivals = async () => {
+      marks.push(`asked after request ${requests.length}`);
+
+      return queue.shift() ?? null;
+    };
+
+    await runTurn({ ...head, metrics, dispatch, deliverText, arrivals, deps: { client } });
+
+    // Asked after the calls of each response, not after the response that ends the turn.
+    assert.deepEqual(marks, ['asked after request 1', 'delivered after request 2', 'asked after request 2']);
+    assert.deepEqual(requests[1]!.messages.at(-1), {
+      role: 'user',
+      content: [{ type: 'tool_result', tool_use_id: 'a', content: '[]' }, { type: 'text', text: 'arrived: one' }],
+    });
+    assert.deepEqual(requests[2]!.messages.at(-1), { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'b', content: '[]' }] });
+  });
+
+  it('what arrived is not delivered by a request whose answer the turn cannot go on with', async () => {
+    const { client } = makeClient([{ calls: [{ name: leaf.name, id: 'a' }] }, {}]);
+    let answered = 0;
+    const refusing: AnthropicTurnClient = {
+      messages: {
+        create: async params => {
+          const message = await client.messages.create(params);
+
+          answered += 1;
+
+          return answered === 2 ? ({ ...message, stop_reason: 'refusal', stop_details: { type: 'refusal', category: 'cyber', explanation: 'no' } } as Anthropic.Message) : message;
+        },
+      },
+    };
+    const { dispatch } = dispatcher({ [leaf.name]: { kind: 'catalog', text: '[]' } });
+    const { deliverText } = collector();
+    let delivered = false;
+
+    await assert.rejects(
+      runTurn({ ...head, metrics, dispatch, deliverText, arrivals: async () => ({ text: 'arrived', delivered: () => void (delivered = true) }), deps: { client: refusing } }),
+      /stopped: refusal/,
+    );
+    assert.equal(delivered, false);
+  });
 });
 
 it('keeps the previous chunk reachable across seven first openings within four breakpoints', async () => {

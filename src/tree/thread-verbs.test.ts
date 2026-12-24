@@ -742,6 +742,18 @@ describe('set_charter', () => {
     assert.deepEqual(await written(threadId, 'thread.charter'), []);
   });
 
+  test('is not written from a program: the code of a program stands in the transcript', async () => {
+    const { runProgram } = await import('../catalog/index.ts');
+    const { threadId, grant } = await child('orchestrator');
+
+    await refuses(
+      runProgram(grant, { code: "await call('set_charter', { text: 'Goal: from a program.' }); return null;" }, { connections: services.connectionsPort() }),
+      'invalid_input',
+      /set_charter is not called from a program: call it directly/,
+    );
+    assert.deepEqual(await written(threadId, 'thread.charter'), []);
+  });
+
   test('is granted to the orchestrator alone', async () => {
     const { agentGrantPolicy, getAgents, isRemoteAgent, passport } = await import('../capabilities/agent-catalog.ts');
     const vertex = tree.catalog().vertices.get('set_charter')!;

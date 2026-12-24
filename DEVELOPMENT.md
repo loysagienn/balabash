@@ -46,7 +46,8 @@ confidential from them.
   `harness/` (the model backends: `claude-sdk/`, `codex-sdk/`, `openai/`,
   `anthropic/`; and Balabash's own harness for an agent without an SDK
   session: `turn-run.ts`, the run of turns over the installation's LLM
-  backend — what such an agent declares, the wake loop, the prompt-cache
+  backend — what such an agent declares, the wake loop, the events handed
+  to the model while its turn runs, the prompt-cache
   keep-alive — with its port `turn-port.ts`, the prompt builder and the
   transcript in `openai/`), `adapters/` (surfaces: `telegram/`, `ccr/`), `api/` (the
   Koa web surface: `/api`, `/files`, the one-time links and the OAuth

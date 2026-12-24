@@ -263,12 +263,20 @@ const setCharter = capability({
   name: 'set_charter',
   summary: 'Write the charter of this thread, whole',
   description:
-    'Write the charter of this thread, whole: the pinned text of its task, which stands in your instructions from the next turn on. The text replaces the charter written before, so pass the whole charter every time.',
+    'Write the charter of this thread, whole: the pinned text of its task, which stands in your instructions from the next turn on. The text replaces the charter written before, so pass the whole charter every time. Call it directly: a program cannot write the charter.',
   input: z.strictObject({
     text: z.string().describe(`The whole charter, up to ${CHARTER_MAX_CHARS} characters.`),
   }),
   output: z.null(),
   async run(input, ctx) {
+    // The text of a charter stays out of the transcript — the call that
+    // writes it shows its length there (src/harness/openai/transcript.ts) —
+    // while the code of a program stands in the transcript whole: a charter
+    // written from a program would be read there after it was replaced.
+    if (ctx.program) {
+      throw new CapabilityError('invalid_input', 'set_charter is not called from a program: call it directly, as a function of its own.');
+    }
+
     const thread = await callingThread(ctx.caller);
     const text = said('text', input.text);
 

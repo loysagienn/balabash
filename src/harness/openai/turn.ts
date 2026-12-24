@@ -8,7 +8,9 @@
 // whole input so far plus the response's own output items (function_call,
 // reasoning, message — a reasoning model needs its reasoning echoed back)
 // plus the outputs. Stateless requests carry newly opened definitions in
-// tools, while OpenAI accepts additional_tools in the input stream.
+// tools, while OpenAI accepts additional_tools in the input stream. What
+// arrived in the thread meanwhile (`arrivals`) follows the outputs as a user
+// message — the role the transcript chunks have.
 //
 // Also home of the prompt-cache prewarm ping (prewarmPrompt, explicit
 // prompt cache only): the same request shape with
@@ -24,7 +26,7 @@ import type {
   ResponseInputItem,
 } from 'openai/resources/responses/responses';
 import { TurnCut } from '../turn-contract.ts';
-import type { DispatchResult, FunctionCall, PrewarmPrompt, RequestHead, TurnLimits, TurnOutcome, TurnPrompt } from '../turn-contract.ts';
+import type { DispatchResult, FunctionCall, PrewarmPrompt, RequestHead, TurnArrivals, TurnLimits, TurnOutcome, TurnPrompt } from '../turn-contract.ts';
 import { getLlmBackend } from './backend.ts';
 import type { LlmBackend } from './backend.ts';
 import { getOpenaiClient } from './client.ts';
@@ -92,6 +94,9 @@ type RunTurnOptions = Omit<RequestHead, 'effort'> & {
   prompt: TurnPrompt;
   metrics: ReturnType<typeof startLlmRequestMetrics>;
   dispatch: (call: FunctionCall) => Promise<DispatchResult>;
+  // What arrived in the thread meanwhile, asked before every request that
+  // follows the calls of a response (TurnArrivals).
+  arrivals?: () => Promise<TurnArrivals | null>;
   // Response id of the thread's previous request with this prefix; when set,
   // the first request asks the server for prompt-cache diagnostics against
   // it (free; recorded by the metrics).
@@ -134,6 +139,7 @@ export async function runTurn({
   prompt,
   metrics,
   dispatch,
+  arrivals,
   cacheComparisonResponseId,
   signal,
   deps,
@@ -145,6 +151,8 @@ export async function runTurn({
   let input: ResponseInput = toInput(prompt);
   let previousResponseId: string | undefined;
   let firstResponseId: string | undefined;
+  // What the request about to go out carries of the thread's arrivals.
+  let arrived: TurnArrivals | null = null;
 
   for (let iteration = 1; ; iteration += 1) {
     if (signal?.aborted) {
@@ -178,6 +186,10 @@ export async function runTurn({
     if (!functionCalls.length) {
       throw new Error(`OpenAI response ${response.id} contains no function calls`);
     }
+
+    // The model answered the request that carried the arrivals.
+    arrived?.delivered();
+    arrived = null;
 
     const outputs: ResponseInputItem[] = [];
     let ended = false;
@@ -222,6 +234,12 @@ export async function runTurn({
 
     if (ended) {
       return { firstResponseId };
+    }
+
+    arrived = (await arrivals?.()) ?? null;
+
+    if (arrived) {
+      outputs.push({ role: 'user', content: [{ type: 'input_text', text: arrived.text }] });
     }
 
     const next = backend.statefulTurns

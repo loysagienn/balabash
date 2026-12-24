@@ -10,24 +10,33 @@
 // signal, each turn is built from a fresh transcript snapshot, so any number
 // of pending wakes collapse into one turn. Between events nothing runs.
 //
+// An event that arrives while a turn runs does not wait for the turn's end:
+// the model is shown it with the results of its next calls (the arrivals of
+// a turn, below), and an event shown so starts no turn of its own. The
+// transcript knows nothing of this — the next turn renders the event from
+// the log like any other.
+//
 // What differs between the agents that run here is declared by the agent
 // (TurnAgent); the first of them is the secretary (src/coordinator).
 
 import type { AgentPassport, Event, TurnAgentSpec } from '../core/contract.ts';
-import { appendEvent } from '../core/append.ts';
+import { appendEvent, appendEventIn, logTransaction } from '../core/append.ts';
 import { getLastThreadEvent, getTranscript } from '../core/events.ts';
-import { SYSTEM_EXCEPTION, THREAD_COMPLETED } from '../core/envelope.ts';
-import { completionPayload, dropReport, takeReport } from '../core/thread-end.ts';
+import { SYSTEM_EXCEPTION, THREAD_COMPLETED, THREAD_STARTED } from '../core/envelope.ts';
+import { notifyAppended } from '../core/live.ts';
+import { completionPayload, dropReport, reportLeft, takeReport } from '../core/thread-end.ts';
 import { describeFinishRequest } from '../capabilities/thread-verbs.ts';
 import { sessionStateFrom } from '../projections/session.ts';
 import type { SessionState } from '../projections/session.ts';
 import { deliverThreadMessage } from '../tree/thread-verbs.ts';
 import { buildTurnPrompt, buildKeepalivePrompt, catalogOpenings, markPromptStateWarm, resetPromptState } from './openai/prompt-builder.ts';
 import { getLlmBackend } from './openai/backend.ts';
+import { buildTranscript } from './openai/transcript.ts';
 import { isModelUnavailable } from './openai/turn.ts';
 import { createJournalWriter } from './session-journal.ts';
 import type { JournalWriter } from './session-journal.ts';
 import { TurnCut } from './turn-contract.ts';
+import type { TurnArrivals } from './turn-contract.ts';
 import { getTurnDriver, type TurnClients } from './turn-driver.ts';
 import { createTurnPort } from './turn-port.ts';
 
@@ -59,6 +68,15 @@ const keepaliveIntervalMs = () => getLlmBackend().promptCacheTtlMs - KEEPALIVE_M
 // STATE_RETRY_MS, doubling up to STATE_RETRY_MAX_MS while the outage lasts.
 const STATE_RETRY_MS = 5_000;
 const STATE_RETRY_MAX_MS = 5 * 60 * 1000;
+
+// What opens the arrivals of a turn: the entries after it read like the
+// transcript's (agents/world/turn-context.ts tells the model so).
+const ARRIVALS_HEAD = 'Events that arrived in your thread while this turn runs:';
+
+// What the model is told when a word of the user kept its thread from
+// ending: with the arrivals that carry the word, or in the status of the
+// turn that follows.
+const REPORT_WITHDRAWN = 'The report you left with end_thread is withdrawn and this thread stays open: a message of the user arrived before the thread ended.';
 
 export type TurnRun = {
   // Non-blocking wake: the event itself is read from the log.
@@ -97,7 +115,15 @@ export function createTurnRun(agent: TurnAgent, { threadId, workspaceId }: { thr
   const driver = getTurnDriver(deps);
   const { turns } = agent;
   const { name } = agent.passport;
-  let wakePending = false;
+  // The events that woke the run and that the model has not been shown yet,
+  // by seq: the run takes turns while there is one.
+  const unseen = new Set<bigint>();
+  // The model has been shown the thread's log up to this seq: by the
+  // snapshot a turn was built from, then by the arrivals it was handed
+  // during the turn. The router is behind the log by up to its poll, so an
+  // event may be read from the log — and shown — before it comes to wake
+  // the run: one at or before this mark is no news and starts no turn.
+  let shownSeq = 0n;
   let running = false;
   // The thread is over (aborted from outside, or completed by its own
   // report): nothing runs and nothing is written any more.
@@ -235,20 +261,121 @@ export function createTurnRun(agent: TurnAgent, { threadId, workspaceId }: { thr
     armKeepalive();
   };
 
+  // A word of the user kept the thread from ending and the model is yet to
+  // be told: the status of the next turn says so (REPORT_WITHDRAWN).
+  let heldOpen = false;
+
   // The thread's own end: the report end_thread left in a turn that ran its
   // course completes the thread, and the run with it — the terminal, once
-  // routed, drops the run from the registry.
+  // routed, drops the run from the registry. A thread does not end over a
+  // word of the user its model has not been shown: the terminal is written
+  // in one transaction with the look for such a message — the log lock
+  // keeps one from landing in between — and when there is one the report is
+  // gone, the thread stays and the message, routed, is the next turn.
   const complete = async (report: NonNullable<ReturnType<typeof takeReport>>): Promise<void> => {
     await setState('wait');
-    await appendEvent({
-      type: THREAD_COMPLETED,
-      actor: 'agent',
-      agentName: name,
-      workspaceId,
-      threadId,
-      payload: completionPayload(report.summary, report),
+
+    const result = await logTransaction(async tx => {
+      const unread = await tx.event.findFirst({ where: { threadId, type: 'user.message', seq: { gt: shownSeq } }, select: { seq: true } });
+
+      return unread
+        ? null
+        : appendEventIn(tx, {
+            type: THREAD_COMPLETED,
+            actor: 'agent',
+            agentName: name,
+            workspaceId,
+            threadId,
+            payload: completionPayload(report.summary, report),
+          });
     });
+
+    if (result === null) {
+      heldOpen = true;
+
+      return;
+    }
+
+    if (result.written) {
+      notifyAppended(result.event.seq);
+    }
+
     stop();
+  };
+
+  // Whether an event that woke the run is still to be shown to the model.
+  const news = (): boolean => {
+    for (const waking of unseen) {
+      if (waking > shownSeq) {
+        return true;
+      }
+    }
+
+    return false;
+  };
+
+  const shown = (seq: bigint): void => {
+    if (seq > shownSeq) {
+      shownSeq = seq;
+    }
+
+    for (const waking of unseen) {
+      if (waking <= shownSeq) {
+        unseen.delete(waking);
+      }
+    }
+  };
+
+  // The agent's own doing in the thread — its calls, its messages, the
+  // commands it gave its children and their births: what the model of a
+  // turn in flight already knows without being told. The same author the
+  // transcript leaves unnamed (`self`).
+  const isOwn = (event: Event): boolean =>
+    event.actor === 'agent' && event.agentName === name && (event.threadId === threadId || event.type === THREAD_STARTED);
+
+  // The arrivals of a turn: once an event has come to wake the run, the
+  // model is shown everything the log took since it was last shown —
+  // whatever is not the agent's own doing, in the log's order and in the
+  // transcript's form — with the results of the calls it has just made.
+  // Events that wake nothing wait for one that does, as they wait for the
+  // next turn. Shown is what a request the model answered has carried.
+  const arrivals = async (): Promise<TurnArrivals | null> => {
+    if (!news() || stopped) {
+      return null;
+    }
+
+    const { charLimit, historyLimit } = turns.transcript;
+    const fresh = await getTranscript(threadId, { afterSeq: shownSeq, last: historyLimit });
+
+    if (!fresh.length) {
+      return null;
+    }
+
+    const upTo = fresh.at(-1)!.seq;
+    const foreign = fresh.filter(event => !isOwn(event));
+    const { text } = buildTranscript(foreign, {
+      charLimit,
+      self: name,
+      reader: { threadId, finishRequest: describeFinishRequest },
+    });
+
+    // What came renders to nothing: there is nothing to show, now or later.
+    if (!text) {
+      shown(upTo);
+
+      return null;
+    }
+
+    // A word of the user that comes after end_thread in the same turn: the
+    // report was left without it, so it is taken back, and the model reads
+    // the word knowing the thread stays.
+    const withdrawn = foreign.some(event => event.type === 'user.message') && reportLeft(threadId) !== null;
+
+    if (withdrawn) {
+      dropReport(threadId);
+    }
+
+    return { text: `${ARRIVALS_HEAD}\n${text}${withdrawn ? `\n${REPORT_WITHDRAWN}` : ''}`, delivered: () => shown(upTo) };
   };
 
   const turn = async (model: string, signal: AbortSignal): Promise<void> => {
@@ -260,8 +387,12 @@ export function createTurnRun(agent: TurnAgent, { threadId, workspaceId }: { thr
     }
 
     const lastSeq = events.at(-1)!.seq;
+
+    // The turn's prompt carries the log up to here.
+    shown(lastSeq);
+
     const port = await createTurnPort(agent, workspaceId, threadId);
-    const statusText = await turns.status({ workspaceId, threadId });
+    const statusText = (await turns.status({ workspaceId, threadId })) + (heldOpen ? `\n${REPORT_WITHDRAWN}` : '');
 
     const head = { model, effort: turns.effort, ...port.head };
     const prompt = buildTurnPrompt({
@@ -297,14 +428,19 @@ export function createTurnRun(agent: TurnAgent, { threadId, workspaceId }: { thr
         requestedModel: model,
         purpose: 'turn',
       },
-      dispatch: async call => port.dispatch(call, openings),
+      // The signal of the turn goes with every call: a program in flight
+      // when the turn is cut stops there instead of going on to new actions.
+      dispatch: async call => port.dispatch(call, openings, signal),
       deliverText: text => deliverThreadMessage({ caller: { workspaceId, threadId, agentName: name }, program: null }, text),
+      arrivals,
       cacheComparisonResponseId: lastResponseId,
       signal,
     });
 
     lastResponseId = outcome.firstResponseId;
     lastTurnAt = Date.now();
+    // The turn that ran its course has read the status.
+    heldOpen = false;
 
     // The turn ran its course: a report left in it ends the thread.
     const report = takeReport(threadId);
@@ -363,8 +499,18 @@ export function createTurnRun(agent: TurnAgent, { threadId, workspaceId }: { thr
     turnsInFlight.add(threadId);
 
     try {
-      while (wakePending && !stopped) {
-        wakePending = false;
+      while (unseen.size > 0 && !stopped) {
+        // The turn is built from a snapshot of the log taken after this
+        // point: whatever woke the run so far is in it, and the wake is
+        // spent on this turn however it ends. A wake that brought the
+        // model no news takes no turn: the loop only settles the state.
+        const turnDue = news();
+
+        unseen.clear();
+
+        if (!turnDue) {
+          continue;
+        }
 
         // One signal for the turn and its retry: a cut ends both.
         const abort = new AbortController();
@@ -406,7 +552,7 @@ export function createTurnRun(agent: TurnAgent, { threadId, workspaceId }: { thr
   // write for a thread that is over would only be refused and retried.
   function stop(): void {
     stopped = true;
-    wakePending = false;
+    unseen.clear();
     turnAbort?.abort();
 
     if (keepaliveTimer) {
@@ -424,12 +570,12 @@ export function createTurnRun(agent: TurnAgent, { threadId, workspaceId }: { thr
   }
 
   return {
-    accept: () => {
+    accept: event => {
       if (stopped) {
         return;
       }
 
-      wakePending = true;
+      unseen.add(event.seq);
 
       if (!running) {
         void loop();
