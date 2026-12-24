@@ -14,7 +14,7 @@
 //
 import { z } from 'zod';
 import { CapabilityError, FileId, FileRef, JsonObject, capability, type CallContext, type Caller } from '../catalog/index.ts';
-import { isRemoteAgent, isTurnAgent, spawnHeadless, startable } from '../capabilities/agent-catalog.ts';
+import { isRemoteAgent, isTurnAgent, openChildrenCeiling, spawnHeadless, startable } from '../capabilities/agent-catalog.ts';
 import { appendEvent, type AppendResult } from '../core/append.ts';
 import type { ContentBlock, FileRef as StoredFile, JsonObject as Json, RemoteAgentDeclaration, Thread } from '../core/contract.ts';
 import { CHARTER_MAX_CHARS } from '../core/charter.ts';
@@ -416,6 +416,10 @@ const spawnAgent = capability({
 
     const files = await storedFiles(caller, input.files);
     const project = await namedProject(caller, input.project);
+    // The ceiling of the caller's agent: the log counts the open children
+    // and refuses the start in the same transaction, so that calls made at
+    // once (a program) cannot pass it together.
+    const ceiling = openChildrenCeiling(caller.agentName);
     let child: Thread;
 
     try {
@@ -431,9 +435,17 @@ const spawnAgent = capability({
         ...(!remote && isTurnAgent(agent) ? { turns: true } : {}),
         ...(files.length ? { files } : {}),
         ...(project ? { project } : {}),
+        ...(ceiling === undefined ? {} : { maxOpenChildren: ceiling }),
         ...author,
       });
     } catch (error) {
+      if (error instanceof AppendError && error.code === 'children_limit') {
+        throw new CapabilityError(
+          'conflict',
+          `This thread has ${ceiling} open child threads, the most it may have: nothing was started. Close one with \`finish_thread\` or cancel one with \`cancel_thread\`, then start the new one.`,
+        );
+      }
+
       throw logRefusal(error);
     }
 

@@ -5,7 +5,8 @@
 // under the orchestrator's role, with its own settings, grant and status,
 // its instructions closed by the charter of the thread;
 // the sub-agent it starts is a headless child of its thread, listed in the
-// status of its next turn. The model is a scripted Anthropic client.
+// status of its next turn with its state and the count against the ceiling
+// of open children. The model is a scripted Anthropic client.
 //
 // Run: npm test  (node:test, native type stripping — no build needed).
 
@@ -134,7 +135,10 @@ test('the secretary starts the orchestrator; its turn runs under its own role, s
   const transcript = (first!.messages[0]!.content as Anthropic.TextBlockParam[])[0]!.text;
   assert.match(transcript, /"type":"thread\.started".*"input":"Carry the long task\."/);
   const status = String(first!.messages.at(-1)!.content);
-  assert.match(status, new RegExp(`\\nthis thread: threadId=${threadId}\\nactive child threads: \\(none\\)$`));
+  assert.match(status, new RegExp(`\\nthis thread: threadId=${threadId}\\nactive child threads: \\(none; up to 5 may be open\\)$`));
+  // The ceiling the platform holds is the one the role names.
+  assert.match(system, /At most 5 child threads can be open at once\./);
+  assert.equal((await import('../src/capabilities/agent-catalog.ts')).openChildrenCeiling('orchestrator'), 5);
 
   // What it said is its message in its own thread.
   const said = await prisma.event.findFirst({ where: { threadId, type: 'agent.message' } });
@@ -155,7 +159,12 @@ test('the secretary starts the orchestrator; its turn runs under its own role, s
 
     return requests.length > before && !threadsWithActiveTurns().includes(threadId) && (state?.payload as { state?: string } | undefined)?.state === 'wait';
   }, 'the turn on the sub-agent’s reply');
-  assert.match(String(requests.at(-1)!.messages.at(-1)!.content), new RegExp(`\\nactive child threads:\\n- threadId=${child!.id} agent=manager title="Look at the page" started=`));
+  // The status of the next turn: the count against the ceiling, and what the child is doing — no run was started
+  // for it here, so its session has named no state yet.
+  assert.match(
+    String(requests.at(-1)!.messages.at(-1)!.content),
+    new RegExp(`\\nactive child threads \\(1 open of 5 allowed\\):\\n- threadId=${child!.id} agent=manager title="Look at the page" started=\\S+ state=starting$`),
+  );
 });
 
 test('the response room of every agent on turns is one the Anthropic SDK sends without streaming', async () => {

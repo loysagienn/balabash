@@ -506,6 +506,46 @@ describe('spawn_agent', () => {
     await refuses(invoke('spawn_agent', { agent: 'engineer', title: ' ', prompt: 'P' }), 'invalid_input', /title is blank/);
     assert.equal(await prisma.thread.count({ where: { workspaceId: stand.workspaceId } }), before);
   });
+
+  test('a thread whose agent has a ceiling of open children starts none past it; a closed one makes room', async () => {
+    const orchestrator = await child('orchestrator');
+    const spawn = (title: string) => invoke('spawn_agent', { agent: 'manager', title, prompt: 'Do.' }, orchestrator.grant);
+    const open = () => prisma.thread.count({ where: { parentId: orchestrator.threadId, status: 'active' } });
+    const full = /This thread has 5 open child threads, the most it may have: nothing was started\. Close one with `finish_thread` or cancel one with `cancel_thread`/;
+
+    // Six calls at once, the way a program may make them: the log counts under its lock, so five start and one is refused.
+    const outcomes = await Promise.allSettled(['One', 'Two', 'Three', 'Four', 'Five', 'Six'].map(spawn));
+    const startedIds = outcomes.flatMap(outcome => (outcome.status === 'fulfilled' ? [outcome.value.threadId as string] : []));
+    const refused = outcomes.flatMap(outcome => (outcome.status === 'rejected' ? [outcome.reason as unknown] : []));
+
+    assert.equal(startedIds.length, 5);
+    assert.equal(refused.length, 1);
+    await refuses(Promise.reject(refused[0]), 'conflict', full);
+    assert.equal(await open(), 5);
+
+    // Every open child counts, whatever it is doing: one asked to wrap up is still open.
+    await invoke('finish_thread', { threadId: startedIds[0]! }, orchestrator.grant);
+    await refuses(spawn('Seventh'), 'conflict', full);
+    assert.equal(await open(), 5);
+
+    // A child that ended makes room for one, and for one only.
+    await end(startedIds[0]!);
+
+    const next = await spawn('Next');
+
+    assert.equal((await threads.getThread(next.threadId))!.parentId, orchestrator.threadId);
+    await refuses(spawn('One too many'), 'conflict', full);
+    assert.equal(await open(), 5);
+
+    // An agent without a ceiling starts as many as it asks for.
+    const engineer = await child('engineer');
+
+    for (let n = 0; n < 6; n += 1) {
+      await invoke('spawn_agent', { agent: 'browser', title: `Page ${n}`, prompt: 'Open it.' }, engineer.grant);
+    }
+
+    assert.equal(await prisma.thread.count({ where: { parentId: engineer.threadId, status: 'active' } }), 6);
+  });
 });
 
 describe('the verbs of a child thread', () => {

@@ -213,6 +213,7 @@ async function renderTurnAgent(declaration: TurnAgentDeclaration, workspaceId: s
     '',
     `- sdk: ${declaration.sdk} (runs on turns: src/harness/turn-run.ts)`,
     ...(children.length ? [`- spawnable sub-agents: ${children.join(', ')}`] : []),
+    ...(declaration.maxOpenChildren === undefined ? [] : [`- open child threads: at most ${declaration.maxOpenChildren} at once`]),
     `- model: ${turns.model}`,
     `- effort: ${turns.effort}`,
     ...(turns.charter ? ['- charter: the thread holds one, written with set_charter'] : []),

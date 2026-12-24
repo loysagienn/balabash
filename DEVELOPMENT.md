@@ -13,7 +13,8 @@ confidential from them.
 - `agents/` — the agent catalog: one declaration per agent, registered in the
   static index `agents/index.ts` (a new agent is a module plus an entry
   there). An agent names catalog nodes, root overrides, spawnable repository
-  agents and thread modes in its passport. `agents/access.ts` holds named access
+  agents, thread modes and — when it has one — the ceiling of its open child
+  threads in its passport. `agents/access.ts` holds named access
   profiles and the secretary's passport. `agents/world/` is the world library: canonical prompt fragments,
   one file per world fact, every prompt imports instead of retelling.
   An agent that runs in both thread modes states a prompt for each — for a

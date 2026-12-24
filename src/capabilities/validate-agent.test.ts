@@ -91,3 +91,13 @@ test('a session agent of both modes states a prompt for each; an agent of one mo
   assert.throws(() => load(session({ ...both, session: { instructions: { user: 'u', headless: 'h', other: 'o' } } })), each);
   assert.throws(() => load(session({ session: { instructions: { user: 'u', headless: 'h' } } })), /agent\.session\.instructions must be a non-empty string/);
 });
+
+test('the ceiling of open child threads is a positive whole number', () => {
+  const ceiling = /agent\.maxOpenChildren must be a positive integer when present/;
+
+  assert.equal(load(agent({ maxOpenChildren: 5 })).maxOpenChildren, 5);
+  assert.equal(load(agent()).maxOpenChildren, undefined);
+  assert.throws(() => load(agent({ maxOpenChildren: 0 })), ceiling);
+  assert.throws(() => load(agent({ maxOpenChildren: 2.5 })), ceiling);
+  assert.throws(() => load(agent({ maxOpenChildren: '5' })), ceiling);
+});

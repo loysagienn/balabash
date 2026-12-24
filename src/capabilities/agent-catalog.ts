@@ -121,6 +121,14 @@ export function startable(caller: string): CatalogAgent[] {
   });
 }
 
+// The most child threads a thread of the agent may have open at once
+// (AgentPassport.maxOpenChildren); undefined — no ceiling.
+export function openChildrenCeiling(caller: string): number | undefined {
+  const parent = passport(caller);
+
+  return parent && 'access' in parent ? parent.maxOpenChildren : undefined;
+}
+
 // The system prompt of a session agent's thread: the text of the thread's
 // mode, when the agent states one per mode.
 export function sessionInstructions(spec: Pick<SessionAgentSpec, 'instructions'>, headless: boolean): string {

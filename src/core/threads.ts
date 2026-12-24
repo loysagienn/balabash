@@ -366,6 +366,10 @@ type StartThreadInput = {
   actor: 'system' | 'agent' | 'task';
   task?: TaskAuthor;
   agentName?: string; // the SPAWNING agent, not the spawned one
+  // The most active children the parent may have (the passport of its
+  // agent, AgentPassport.maxOpenChildren): the log refuses the start past it
+  // (AppendError `children_limit`). Not part of the event.
+  maxOpenChildren?: number;
 };
 
 export async function startThread(options: StartThreadInput): Promise<Thread> {
@@ -418,16 +422,19 @@ export async function startThread(options: StartThreadInput): Promise<Thread> {
     payload.projectSlug = options.project.slug;
   }
 
-  await appendEvent({
-    type: THREAD_STARTED,
-    actor: options.actor,
-    task: options.task,
-    agentName: options.agentName ?? null,
-    workspaceId: options.workspaceId,
-    threadId,
-    targetThreadId: options.parentThreadId,
-    payload,
-  });
+  await appendEvent(
+    {
+      type: THREAD_STARTED,
+      actor: options.actor,
+      task: options.task,
+      agentName: options.agentName ?? null,
+      workspaceId: options.workspaceId,
+      threadId,
+      targetThreadId: options.parentThreadId,
+      payload,
+    },
+    options.maxOpenChildren === undefined ? {} : { maxOpenChildren: options.maxOpenChildren },
+  );
 
   return (await getThread(threadId))!;
 }

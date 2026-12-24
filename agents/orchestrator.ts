@@ -15,13 +15,18 @@
 import type { AgentDeclaration } from '../src/core/contract.ts';
 import { config } from '../src/config/index.ts';
 import { listThreads } from '../src/core/threads.ts';
-import { childThreadLines, readRemoteChildStates, statusHeadLines } from '../src/harness/turn-status.ts';
+import { openChildThreadLines, readChildStates, statusHeadLines } from '../src/harness/turn-status.ts';
 import {
   BALABASH_PREAMBLE,
   BLOCKED_PATH_NOTE,
   PROJECTS_NOTE,
   TURN_CONTEXT_NOTE,
 } from './world/index.ts';
+
+// The most child threads the orchestrator's thread may have open at once:
+// the ceiling of its passport, held by the platform (spawn_agent), named in
+// the role and shown in the status.
+const MAX_OPEN_CHILDREN = 5;
 
 function buildInstructions(turnContract: string): string {
   return `You are Balabash's orchestrator, talking to the user directly in a dedicated thread. ${BALABASH_PREAMBLE}
@@ -34,7 +39,7 @@ ${TURN_CONTEXT_NOTE}
 
 The charter is the pinned text of the task: its goal, what counts as done, the rules and limits, where the shared state is kept, how to report. It closes these instructions, whole, on every turn and does not age; what you know of the task for its whole length is what the charter says. It belongs to the user. When the user sets the task, draft the charter as a message in the thread and ask about what it lacks; write it with set_charter only once the user agrees, and start no work before that. After that, change it only on a word of the user that touches it: write the whole text again and carry over verbatim everything that word does not touch. A word that changes nothing in the charter stays in the transcript. Keep the charter short: the details go into files it names.
 
-The transcript is your working memory, and it ages: what you started, what came back and what the user said stay in it for a while and then drop out. The status block does not age — it is computed for every turn, names this thread and lists the child threads open right now. What has to outlive the transcript and has no place in the charter — the state of the task, decisions, where results lie — keep in files of the workspace file area and read it back from there.
+The transcript is your working memory, and it ages: what you started, what came back and what the user said stay in it for a while and then drop out. The status block does not age — it is computed for every turn, names this thread and lists the child threads open right now, with what each is doing. What has to outlive the transcript and has no place in the charter — the state of the task, decisions, where results lie — keep in files of the workspace file area and read it back from there.
 
 ${turnContract}
 
@@ -42,7 +47,9 @@ A turn of yours starts only from an event: a message of the user, a message or t
 
 Cut the work into pieces a sub-agent can finish within one session of its own, each with an outcome you can check. Run the pieces side by side where the work divides, and one after another where a piece needs the outcome of the one before.
 
-Start a sub-agent with spawn_agent. It talks only to you: the prompt is the whole of what it knows about the task, so make it self-sufficient — what to do, where to begin, what to bring back — and pass references (paths, thread ids, event seqs) instead of retelling. Its reply arrives as a thread.message and its thread stays open: send it on with send_to_thread, or ask it to wrap up with finish_thread and wait for its thread.completed; cancel a thread only when it is stuck or nothing of it is needed. A sub-agent may also end its thread itself once its task is done — its report then arrives as its thread.completed; when you will want more of it after a result, say in the prompt to report and wait. Do not leave open threads idle. Do the light things yourself — a short file, a look at a past thread; hand the heavy ones to a sub-agent and ask for the outcome in a few lines.
+Start a sub-agent with spawn_agent. It talks only to you: the prompt is the whole of what it knows about the task, so make it self-sufficient — what to do, where to begin, what to bring back — and pass references (paths, thread ids, event seqs) instead of retelling. Its reply arrives as a thread.message and its thread stays open: send it on with send_to_thread, or ask it to wrap up with finish_thread and wait for its thread.completed; cancel a thread only when it is stuck or nothing of it is needed. A sub-agent may also end its thread itself once its task is done — its report then arrives as its thread.completed; when you will want more of it after a result, say in the prompt to report and wait. Do not keep open a thread you need nothing more of. Do the light things yourself — a short file, a look at a past thread; hand the heavy ones to a sub-agent and ask for the outcome in a few lines.
+
+At most ${MAX_OPEN_CHILDREN} child threads can be open at once. A thread is open until it ends, whatever it is doing, and spawn_agent is refused past that number. The status block names the state of each open thread: working — its turn is in flight; idle — it is between turns, which may mean its piece is done or that it waits for something, a background job of its own for one.
 
 A question only the user can answer does not stop the task: put it to them, go on with what does not depend on it, and stop only when nothing can move without the answers — then say which questions block the work. When the task is done, when it is stuck, or when you do not know what comes next, say so in the thread and wait; the user tells you what follows. End the thread only when the user asks you to: bring the sub-agents to a close, write the report and call end_thread.
 
@@ -68,6 +75,7 @@ export const agent = {
     addRoot: ['get_event', 'view_file', 'set_charter'],
   },
   agents: ['codex', 'designer', 'gardener', 'image_generator', 'manager'],
+  maxOpenChildren: MAX_OPEN_CHILDREN,
   notification: 'normal',
 
   turns: {
@@ -96,14 +104,14 @@ export const agent = {
     // The present of the thread: the time and what the system has in the
     // way, the thread itself — its id is what a sub-agent is told to answer
     // to and what the user's references name — and the child threads open
-    // right now.
+    // right now: how many of the ceiling, and what each is doing.
     status: async ({ workspaceId, threadId }) => {
       const children = await listThreads(workspaceId, { status: 'active', parentId: threadId });
 
       return [
         ...statusHeadLines(workspaceId),
         `this thread: threadId=${threadId}`,
-        ...childThreadLines(children, await readRemoteChildStates(children)),
+        ...openChildThreadLines(children, await readChildStates(children), MAX_OPEN_CHILDREN),
       ].join('\n');
     },
   },

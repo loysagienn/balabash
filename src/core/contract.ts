@@ -218,6 +218,10 @@ export type AgentPassport = AgentModes & {
   workspaceDisk?: boolean; // the agent can read and write files in the workbench
   // Only repository children. Remote kinds name their recipients themselves.
   agents?: string[];
+  // The most child threads a thread of this agent may have open at once:
+  // every active child counts, a waiting one too. `spawn_agent` refuses the
+  // start past it; absent — no ceiling.
+  maxOpenChildren?: number;
 };
 
 export type SessionAgentDeclaration = AgentPassport & {

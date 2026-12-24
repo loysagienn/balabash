@@ -15,6 +15,7 @@ const ALLOWED_KEYS = new Set([
   'access',
   'workspaceDisk',
   'agents',
+  'maxOpenChildren',
   'modes',
   'defaultMode',
   'notification',
@@ -200,6 +201,10 @@ export function validateAgent(module: Record<string, unknown>, filename: string)
 
   if (candidate.agents !== undefined && !isNameList(candidate.agents)) {
     throw new Error(`${filename} agent.agents must list unique repository agent names`);
+  }
+
+  if (candidate.maxOpenChildren !== undefined && !(Number.isInteger(candidate.maxOpenChildren) && (candidate.maxOpenChildren as number) > 0)) {
+    throw new Error(`${filename} agent.maxOpenChildren must be a positive integer when present`);
   }
 
   if (candidate.notification !== undefined && !NOTIFICATION_LEVELS.has(candidate.notification as string)) {
