@@ -170,8 +170,17 @@ export function logTransaction<T>(work: (tx: Tx) => Promise<T>, options?: LogTra
   }, options);
 }
 
-export async function appendEvent(input: AppendInput): Promise<AppendResult> {
-  const result = await logTransaction(tx => appendEventIn(tx, input));
+// What the writer asks the log to hold for one append beyond the log's own
+// rules — checked in the append's transaction, under its locks, so that
+// writers racing each other cannot pass it together.
+export type AppendRules = {
+  // thread.started: the most active children the parent may have. The append
+  // is refused (`children_limit`) when the parent already has that many.
+  maxOpenChildren?: number;
+};
+
+export async function appendEvent(input: AppendInput, rules: AppendRules = {}): Promise<AppendResult> {
+  const result = await logTransaction(tx => appendEventIn(tx, input, rules));
 
   // After the commit: the live tail (src/core/live.ts) learns that the log
   // grew. A cascade wrote more than one event — the hub reads from the log
@@ -190,7 +199,7 @@ export async function appendEvent(input: AppendInput): Promise<AppendResult> {
 // the caller holds, so the log's order is the mutations' order. The caller
 // tells the live tail after its commit (notifyAppended) — the hub reads the
 // log itself, so a missed hint only costs the safety poll's delay.
-export async function appendEventIn(tx: Tx, raw: AppendInput): Promise<AppendResult> {
+export async function appendEventIn(tx: Tx, raw: AppendInput, rules: AppendRules = {}): Promise<AppendResult> {
   if (!logLocked.has(tx)) {
     throw new AppendError('log_lock_required', 'An append must run in a transaction opened by logTransaction (the log lock first)');
   }
@@ -201,7 +210,7 @@ export async function appendEventIn(tx: Tx, raw: AppendInput): Promise<AppendRes
   validateEnvelope(input);
 
   if (input.type === THREAD_STARTED) {
-    return appendThreadStarted(tx, input);
+    return appendThreadStarted(tx, input, rules);
   }
 
   if (TERMINAL_TYPES.has(input.type)) {
@@ -225,7 +234,7 @@ export async function appendEventIn(tx: Tx, raw: AppendInput): Promise<AppendRes
 // thread.started: the event's threadId IS the new thread, target is the
 // parent (§5.1). The projection row is created in the same transaction.
 
-async function appendThreadStarted(tx: Tx, input: AppendInput): Promise<AppendResult> {
+async function appendThreadStarted(tx: Tx, input: AppendInput, rules: AppendRules): Promise<AppendResult> {
   const threadId = input.threadId!;
   const { workspaceId, targetThreadId } = input;
 
@@ -255,6 +264,17 @@ async function appendThreadStarted(tx: Tx, input: AppendInput): Promise<AppendRe
 
     if (parent.status !== 'active') {
       throw new AppendError('parent_terminated', `Parent thread ${targetThreadId} is ${parent.status}`);
+    }
+
+    // The ceiling of open children, counted under the parent's row lock:
+    // every active child counts, whatever it is doing — a waiting one, a
+    // paused remote one, one that is writing its report.
+    if (rules.maxOpenChildren !== undefined) {
+      const open = await tx.thread.count({ where: { parentId: targetThreadId, status: 'active' } });
+
+      if (open >= rules.maxOpenChildren) {
+        throw new AppendError('children_limit', `Parent thread ${targetThreadId} has ${open} active children, the most it may have is ${rules.maxOpenChildren}`);
+      }
     }
   } else {
     // A thread without a parent is the workspace's main thread — eternal and

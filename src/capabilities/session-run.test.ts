@@ -84,6 +84,21 @@ describe('createSessionRun opening', () => {
     abort();
   });
 
+  test('an agent of both modes opens its session with the prompt written for the mode of the thread', async () => {
+    const both = { ...declaration, modes: ['user', 'headless'], defaultMode: 'user', session: { instructions: { user: 'You talk to the user.', headless: 'You talk to your operator.' } } } satisfies AgentDeclaration;
+    const headless = probe();
+    const facing = probe();
+
+    createSessionRun(both, 'Do the task', headless.ctx);
+    createSessionRun(both, 'Do the task', { ...facing.ctx, headless: false });
+    await tick();
+
+    assert.equal(headless.opened[0]!.instructions, 'You talk to your operator.');
+    assert.equal(facing.opened[0]!.instructions, 'You talk to the user.');
+    headless.abort();
+    facing.abort();
+  });
+
   test('an unattended thread opens an unattended session, a watched one does not', async () => {
     const unattended = probe();
     const watched = probe();
@@ -323,6 +338,35 @@ describe('createSessionRun ending', () => {
     assert.deepEqual(told, ['Wrapping up.', 'All done, goodbye.']);
     assert.deepEqual(completed, [{ summary: { text: 'S' }, meta: { title: 'T', description: 'D', friction: null } }]);
     assert.equal(reportLeft('thread-ending-4'), null);
+  });
+
+  test('a headless thread tells its operator the last text of a turn, not what was said on the way to it', async () => {
+    const { run, completed, told, says, endTurn } = ending('thread-ending-6', true);
+
+    // A session that gives every message of a turn as it comes (Codex): the
+    // operator hears nothing until the turn is over, then its last message.
+    await says({ text: 'Reading the code first.', ongoing: true });
+    await says({ text: 'Tests pass, checking two more cases.', ongoing: true });
+    assert.deepEqual(told, []);
+    await says({ text: 'Done: three findings, the report is in review.md.', ongoing: true });
+    await endTurn('');
+    assert.deepEqual([told, completed], [['Done: three findings, the report is in review.md.'], []]);
+
+    // A turn the user stopped says nothing of what it said on the way, and the next turn starts clean.
+    await says({ text: 'Looking again.', ongoing: true });
+    await says({ text: '', interrupted: true });
+    await endTurn('');
+    assert.deepEqual(told, ['Done: three findings, the report is in review.md.']);
+
+    // The turn that ends the thread: the report goes alone.
+    await says({ text: 'Wrapping up.', ongoing: true });
+    leaveReport('thread-ending-6', { title: 'T', description: 'D', summary: { text: 'S' }, friction: null });
+    await says({ text: 'All done, goodbye.', ongoing: true });
+    await endTurn('');
+    await run.finished;
+
+    assert.deepEqual(told, ['Done: three findings, the report is in review.md.']);
+    assert.deepEqual(completed, [{ summary: { text: 'S' }, meta: { title: 'T', description: 'D', friction: null } }]);
   });
 
   test('a turn the user stopped leaves the thread open, and the report left in it is gone', async () => {

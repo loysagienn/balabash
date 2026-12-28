@@ -5,7 +5,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { AgentDeclaration, RunContext, ThreadSummary } from '../../core/contract.ts';
+import type { RunContext, SessionAgentDeclaration, ThreadSummary } from '../../core/contract.ts';
 import { startStand, type Stand } from '../../test-support/stand.ts';
 
 const cli = fileURLToPath(new URL('../../test-support/codex-catalog-cli.mjs', import.meta.url));
@@ -40,7 +40,7 @@ test('Codex samples preserve the first-opening guide and match structured MCP re
 
 // Drive the session runner and the real SDK subprocess/HTTP boundary. Only
 // the CLI's conversation and the runner's outer message sink are scripted.
-async function start(agent: AgentDeclaration, onText: (text: string) => Promise<void>) {
+async function start(agent: SessionAgentDeclaration, onText: (text: string) => Promise<void>) {
   const { workspaceId, mainThreadId } = stand;
   const { startThread } = await import('../../core/threads.ts');
   const { createCodexSession } = await import('./sdk-session.ts');

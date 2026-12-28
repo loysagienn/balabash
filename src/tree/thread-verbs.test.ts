@@ -401,11 +401,26 @@ describe('spawn_agent', () => {
       'invalid_input',
       /"browser" runs only headless.*headless: true/,
     );
+    // A user-facing agent of one mode runs in no other.
     await refuses(
-      invoke('spawn_agent', { agent: 'engineer', title: 'Build', prompt: 'Build.', headless: true }),
+      invoke('spawn_agent', { agent: 'auth', title: 'Connect', prompt: 'Connect.', headless: true }),
       'invalid_input',
-      /"engineer" runs only in a thread that talks to the user/,
+      /"auth" runs only in a thread that talks to the user/,
     );
+
+    // An agent of both modes: the main thread starts it user-facing, headless when it asks so; a thread
+    // that is not the main one starts it headless, user-facing when it asks so.
+    assert.equal((await invoke('spawn_agent', { agent: 'engineer', title: 'Build', prompt: 'Build.', headless: true })).headless, true);
+
+    const orchestrator = await child('orchestrator');
+    const worker = await invoke('spawn_agent', { agent: 'manager', title: 'Do', prompt: 'Do.' }, orchestrator.grant);
+
+    assert.equal(worker.headless, true);
+    assert.deepEqual(
+      [(await threads.getThread(worker.threadId))!.headless, (await threads.getThread(worker.threadId))!.parentId],
+      [true, orchestrator.threadId],
+    );
+    assert.equal((await invoke('spawn_agent', { agent: 'manager', title: 'Do', prompt: 'Do.', headless: false }, orchestrator.grant)).headless, false);
   });
 
   test('a thread starts only the agents the declaration of its agent names', async () => {
@@ -490,6 +505,46 @@ describe('spawn_agent', () => {
     await refuses(invoke('spawn_agent', { agent: 'engineer', title: 'T', prompt: '  ' }), 'invalid_input', /prompt is blank/);
     await refuses(invoke('spawn_agent', { agent: 'engineer', title: ' ', prompt: 'P' }), 'invalid_input', /title is blank/);
     assert.equal(await prisma.thread.count({ where: { workspaceId: stand.workspaceId } }), before);
+  });
+
+  test('a thread whose agent has a ceiling of open children starts none past it; a closed one makes room', async () => {
+    const orchestrator = await child('orchestrator');
+    const spawn = (title: string) => invoke('spawn_agent', { agent: 'manager', title, prompt: 'Do.' }, orchestrator.grant);
+    const open = () => prisma.thread.count({ where: { parentId: orchestrator.threadId, status: 'active' } });
+    const full = /This thread has 5 open child threads, the most it may have: nothing was started\. Close one with `finish_thread` or cancel one with `cancel_thread`/;
+
+    // Six calls at once, the way a program may make them: the log counts under its lock, so five start and one is refused.
+    const outcomes = await Promise.allSettled(['One', 'Two', 'Three', 'Four', 'Five', 'Six'].map(spawn));
+    const startedIds = outcomes.flatMap(outcome => (outcome.status === 'fulfilled' ? [outcome.value.threadId as string] : []));
+    const refused = outcomes.flatMap(outcome => (outcome.status === 'rejected' ? [outcome.reason as unknown] : []));
+
+    assert.equal(startedIds.length, 5);
+    assert.equal(refused.length, 1);
+    await refuses(Promise.reject(refused[0]), 'conflict', full);
+    assert.equal(await open(), 5);
+
+    // Every open child counts, whatever it is doing: one asked to wrap up is still open.
+    await invoke('finish_thread', { threadId: startedIds[0]! }, orchestrator.grant);
+    await refuses(spawn('Seventh'), 'conflict', full);
+    assert.equal(await open(), 5);
+
+    // A child that ended makes room for one, and for one only.
+    await end(startedIds[0]!);
+
+    const next = await spawn('Next');
+
+    assert.equal((await threads.getThread(next.threadId))!.parentId, orchestrator.threadId);
+    await refuses(spawn('One too many'), 'conflict', full);
+    assert.equal(await open(), 5);
+
+    // An agent without a ceiling starts as many as it asks for.
+    const engineer = await child('engineer');
+
+    for (let n = 0; n < 6; n += 1) {
+      await invoke('spawn_agent', { agent: 'browser', title: `Page ${n}`, prompt: 'Open it.' }, engineer.grant);
+    }
+
+    assert.equal(await prisma.thread.count({ where: { parentId: engineer.threadId, status: 'active' } }), 6);
   });
 });
 
@@ -646,6 +701,66 @@ describe('end_thread', () => {
 
     assert.deepEqual([thread.status, thread.projectId, thread.title], ['completed', to.id, 'Work done']);
     assert.ok((await invoke('projects_get', { project: 'ended-in' })).updatedAt > to.updatedAt);
+  });
+});
+
+describe('set_charter', () => {
+  test('writes the charter of the calling thread, whole: the newest write is the one in force', async () => {
+    const charter = await import('../core/charter.ts');
+    const { threadId, grant } = await child('orchestrator');
+
+    assert.equal(await charter.readCharter(threadId), null);
+
+    assert.equal(await invoke('set_charter', { text: '  Goal: the first.\n\nDone when it is done.  ' }, grant), null);
+    const first = await lastWritten(threadId, 'thread.charter');
+    assert.deepEqual([first.actor, first.agentName, first.targetThreadId, first.payload], ['agent', 'orchestrator', null, { text: 'Goal: the first.\n\nDone when it is done.' }]);
+    assert.deepEqual(await charter.readCharter(threadId), { text: 'Goal: the first.\n\nDone when it is done.', seq: first.seq });
+
+    await invoke('set_charter', { text: 'Goal: the second.' }, grant);
+    const second = await lastWritten(threadId, 'thread.charter');
+    assert.deepEqual(await charter.readCharter(threadId), { text: 'Goal: the second.', seq: second.seq });
+    assert.equal((await written(threadId, 'thread.charter')).length, 2);
+
+    // A charter of exactly the room is taken; the thread is still at work, and its parent heard nothing.
+    await invoke('set_charter', { text: 'x'.repeat(charter.CHARTER_MAX_CHARS) }, grant);
+    assert.equal((await charter.readCharter(threadId))!.text.length, charter.CHARTER_MAX_CHARS);
+    assert.equal((await threads.getThread(threadId))!.status, 'active');
+    assert.equal(await charter.readCharter(stand.mainThreadId), null);
+  });
+
+  test('refuses a blank charter and one over its room, and writes nothing', async () => {
+    const charter = await import('../core/charter.ts');
+    const { threadId, grant } = await child('orchestrator');
+
+    await refuses(invoke('set_charter', { text: '  \n ' }, grant), 'invalid_input', /text is blank/);
+    await refuses(
+      invoke('set_charter', { text: 'x'.repeat(charter.CHARTER_MAX_CHARS + 1) }, grant),
+      'invalid_input',
+      /text is 20001 characters: a charter holds up to 20000\. .*move the details into a file of the workspace file area and name the file in the charter/,
+    );
+    await refuses(invoke('set_charter', {}, grant), 'invalid_input', /text/);
+    assert.deepEqual(await written(threadId, 'thread.charter'), []);
+  });
+
+  test('is not written from a program: the code of a program stands in the transcript', async () => {
+    const { runProgram } = await import('../catalog/index.ts');
+    const { threadId, grant } = await child('orchestrator');
+
+    await refuses(
+      runProgram(grant, { code: "await call('set_charter', { text: 'Goal: from a program.' }); return null;" }, { connections: services.connectionsPort() }),
+      'invalid_input',
+      /set_charter is not called from a program: call it directly/,
+    );
+    assert.deepEqual(await written(threadId, 'thread.charter'), []);
+  });
+
+  test('is granted to the orchestrator alone', async () => {
+    const { agentGrantPolicy, getAgents, isRemoteAgent, passport } = await import('../capabilities/agent-catalog.ts');
+    const vertex = tree.catalog().vertices.get('set_charter')!;
+    const holders = ['coordinator', ...getAgents().filter(agent => !isRemoteAgent(agent)).map(agent => agent.name)]
+      .filter(name => agentGrantPolicy(passport(name)!, ['describe', 'call']).allows(vertex));
+
+    assert.deepEqual(holders, ['orchestrator']);
   });
 });
 

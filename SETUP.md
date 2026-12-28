@@ -61,7 +61,8 @@ and in the log of its System screen, and goes on.
   `MAIN_ANTHROPIC_MODEL` (`LLM_BACKEND=anthropic`). With `openai-compatible`,
   `MAIN_OPENAI_FALLBACK_MODEL` names a second model of the same server: a
   turn the server could not serve on the main model is retried on it once,
-  after the failure is journaled. `OPENAI_API_KEY` is also
+  after the failure is journaled. The orchestrator runs on the same backend
+  and model as the secretary. `OPENAI_API_KEY` is also
   the key of the workspace annotation indexer (`INDEXER_ENABLED=false`
   switches it off). Never set `ANTHROPIC_API_KEY` in the app's environment:
   the Claude Agent SDK sessions inherit it and would bill that key instead of

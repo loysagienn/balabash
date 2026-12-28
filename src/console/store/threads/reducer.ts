@@ -98,6 +98,7 @@ function threadFromStarted(event: EventOf<'thread.started'>): Thread | null {
     projectId,
     headless: event.payload.headless === true,
     remote: event.payload.remote === true,
+    turns: event.payload.turns === true,
     createdSeq: event.seq,
     terminalSeq: null,
     createdAt: event.createdAt,

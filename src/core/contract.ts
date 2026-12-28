@@ -83,6 +83,12 @@ export type Thread = {
   // this process, survives restarts and is driven by the remote engine
   // (src/remote). The commands finish/pause/decide exist for it alone.
   remote: boolean;
+  // Spawn-time fact read from thread.started likewise: the thread is run on
+  // turns (src/harness/turn-run.ts) by an agent without an SDK session
+  // (TurnAgentDeclaration). Nothing of it lives outside the log, so it
+  // survives a restart as it is: its run rises on the next event addressed
+  // to it, and every boot addresses it one (system.restarted).
+  turns: boolean;
   createdSeq: bigint;
   terminalSeq: bigint | null;
   createdAt: Date;
@@ -147,7 +153,13 @@ export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 // to it (the designer's browser), an `environment` the platform builds and
 // disposes around the session.
 export type SessionAgentSpec = {
-  instructions: string; // the inner session's system prompt
+  // The inner session's system prompt. An agent that runs in one mode states
+  // one text. An agent of both modes states two, each whole and written for
+  // its mode: in a user-facing thread the session talks to the user, in a
+  // headless one — to its operator, the agent that started the thread. The
+  // session of a thread gets the text of the thread's mode
+  // (sessionInstructions, src/capabilities/agent-catalog.ts).
+  instructions: string | Record<AgentMode, string>;
   // Renders the spawn prompt into the session-opening message. Optional: the
   // platform default is the prompt verbatim; declare it only for a genuinely
   // different opening move.
@@ -206,15 +218,75 @@ export type AgentPassport = AgentModes & {
   workspaceDisk?: boolean; // the agent can read and write files in the workbench
   // Only repository children. Remote kinds name their recipients themselves.
   agents?: string[];
+  // The most child threads a thread of this agent may have open at once:
+  // every active child counts, a waiting one too. `spawn_agent` refuses the
+  // start past it; absent — no ceiling.
+  maxOpenChildren?: number;
 };
 
-export type AgentDeclaration = AgentPassport & {
+export type SessionAgentDeclaration = AgentPassport & {
   icon?: string;
   sdk: 'claude' | 'codex';
   notification?: NotificationLevel; // policy default
   resumable?: boolean; // reserved: thread resume after restart
   session: SessionAgentSpec;
 };
+
+// The local agent without an SDK session: Balabash's own harness runs it on
+// turns over the installation's LLM backend (src/harness/turn-run.ts) —
+// every turn its context is assembled anew from the thread's log. What
+// differs between such agents is declared here; every value is read when a
+// turn or a prewarm ping needs it, never captured by a run — an agent whose
+// settings come from the configuration declares them as getters.
+export type TurnAgentSpec = {
+  // The role's instructions around the turn contract paragraph of the
+  // configured backend (src/harness/turn-port.ts) — part of the prompt-cache
+  // head: keep the text byte-stable.
+  instructions: (turnContract: string) => string;
+  // The thread holds a charter: the pinned text of its task (the newest
+  // thread.charter of the thread, src/core/charter.ts) closes the
+  // instructions of every turn, whole. The agent writes it with
+  // `set_charter`, a capability its passport grants.
+  charter: boolean;
+  // The model of a turn, and the one a turn is retried on when the backend
+  // could not serve the first (null — no retry).
+  model: string;
+  fallbackModel: string | null;
+  // Reasoning effort, where the backend takes one.
+  effort: EffortLevel;
+  transcript: {
+    // Char budget of a rebuilt transcript.
+    charLimit: number;
+    // Chars the frozen chunks may grow to between rebuilds (explicit prompt
+    // cache only).
+    maxTotalChars: number;
+    // Raw snapshot window in events, taken with a margin: the transcript
+    // builder selects from it by char budget, so the effective depth per
+    // event class differs.
+    historyLimit: number;
+  };
+  // The bounds of one turn: requests to the model, and the tokens of one
+  // response where the backend takes a limit. Past either the turn fails.
+  limits: { maxIterations: number; maxOutputTokens: number };
+  // How long after the last turn the thread's cached prefix is kept warm
+  // with prewarm pings, in milliseconds; 0 disables.
+  keepaliveWindowMs: number;
+  // The volatile counterpart of the static head, rendered fresh every turn
+  // into the prompt's uncached tail (§8.1): the authoritative present of the
+  // thread — the time, what is running. Current state lives here, not in
+  // the instructions or the function definitions: it must not reset the
+  // cache head.
+  status: (thread: { workspaceId: string; threadId: string }) => Promise<string>;
+};
+
+export type TurnAgentDeclaration = AgentPassport & {
+  icon?: string;
+  sdk: 'llm';
+  notification?: NotificationLevel; // policy default
+  turns: TurnAgentSpec;
+};
+
+export type AgentDeclaration = SessionAgentDeclaration | TurnAgentDeclaration;
 
 // ---------------------------------------------------------------------------
 // A remote agent runs in an external system. The remote engine (src/remote)

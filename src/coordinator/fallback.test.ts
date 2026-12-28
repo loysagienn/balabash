@@ -18,7 +18,8 @@ test('a turn the server cannot serve on the coordinator model is retried on the 
   process.env.LLM_BACKEND = 'openai-compatible';
   process.env.MAIN_OPENAI_MODEL = MAIN;
   process.env.MAIN_OPENAI_FALLBACK_MODEL = FALLBACK;
-  const { createCoordinatorRun, hasActiveCoordinatorTurns } = await import('./index.ts');
+  const { createCoordinatorRun } = await import('./index.ts');
+  const { hasActiveTurns } = await import('../harness/turn-run.ts');
   const { appendEvent } = await import('../core/append.ts');
   const { getTranscript } = await import('../core/events.ts');
   const { mainThreadId: threadId, workspaceId } = stand;
@@ -44,7 +45,7 @@ test('a turn the server cannot serve on the coordinator model is retried on the 
     const result = await appendEvent({ workspaceId, threadId, type: 'user.message', actor: 'user', payload: { text } });
     assert.ok(result.written);
     run.accept(result.event);
-    await t.waitFor(() => assert.equal(hasActiveCoordinatorTurns(), false), { timeout: 10_000 });
+    await t.waitFor(() => assert.equal(hasActiveTurns(), false), { timeout: 10_000 });
     const events = await getTranscript(threadId, { last: 100 });
     const exceptions = events.filter(event => event.type === 'system.exception' && event.seq > result.event.seq).map(event => event.payload);
     return { models: requested.slice(from), exceptions };

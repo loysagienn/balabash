@@ -11,7 +11,8 @@ test('compatible Responses offers root functions and adds described capabilities
   process.env.MAIN_OPENAI_MODEL = 'stand-model';
   const { loadAgents } = await import('../capabilities/agent-catalog.ts');
   loadAgents();
-  const { createCoordinatorRun, hasActiveCoordinatorTurns } = await import('./index.ts');
+  const { createCoordinatorRun } = await import('./index.ts');
+  const { hasActiveTurns } = await import('../harness/turn-run.ts');
   const { appendEvent } = await import('../core/append.ts');
   const { getTranscript } = await import('../core/events.ts');
   const { ingestFile } = await import('../files/index.ts');
@@ -50,7 +51,7 @@ test('compatible Responses offers root functions and adds described capabilities
     const result = await appendEvent({ workspaceId, threadId, type: 'user.message', actor: 'user', payload: { text: 'Check projects' } });
     assert.ok(result.written);
     run.accept(result.event);
-    await t.waitFor(() => assert.equal(hasActiveCoordinatorTurns(), false), { timeout: 10_000 });
+    await t.waitFor(() => assert.equal(hasActiveTurns(), false), { timeout: 10_000 });
   }
   // The stateless driver echoes all earlier outputs within a turn.
   function output(id: string) {

@@ -8,7 +8,9 @@
 // The catalog ports build the same headers and definitions as a live turn.
 //
 // Usage: npm run build && npm run render-context [-- <workspaceId>]
-//   Output: data/showcase/<name>.md (overwritten on every run).
+//   Output: data/showcase/<name>.md (overwritten on every run); an agent that
+//   runs in both modes also gets <name>.headless.md — the prompt of its
+//   headless threads.
 //   With no workspaceId the single workspace is used; with several workspaces the
 //   script lists them and exits.
 //
@@ -17,11 +19,11 @@
 
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { AgentDeclaration, RemoteAgentDeclaration } from '../src/core/contract.ts';
+import type { AgentMode, RemoteAgentDeclaration, SessionAgentDeclaration, TurnAgentDeclaration } from '../src/core/contract.ts';
 import type { FunctionDefinition } from '../src/harness/turn-contract.ts';
 import { prisma } from '../src/db/client.ts';
 import { extensionFilesApi } from '../src/files/index.ts';
-import { getAgents, isRemoteAgent, loadAgents, repositoryAgentNames, startable } from '../src/capabilities/agent-catalog.ts';
+import { getAgents, isRemoteAgent, isTurnAgent, loadAgents, repositoryAgentNames, sessionInstructions, startable } from '../src/capabilities/agent-catalog.ts';
 import { loadRemoteAgents } from '../src/capabilities/remote-agent-source.ts';
 import { createRemoteDriverContext } from '../src/capabilities/remote-agent-secrets.ts';
 import { buildStatusText } from '../src/coordinator/index.ts';
@@ -30,6 +32,7 @@ import { createCodexPort } from '../src/harness/codex-sdk/catalog-bridge.ts';
 import { deferredTool } from '../src/harness/anthropic/turn.ts';
 import { openingBlocks } from '../src/harness/anthropic/content.ts';
 import { coordinatorPort } from '../src/coordinator/port.ts';
+import { charterBlock, createTurnPort } from '../src/harness/turn-port.ts';
 import { getMainThread } from '../src/core/threads.ts';
 import { startTree } from '../src/tree/index.ts';
 
@@ -40,6 +43,11 @@ const OUT_DIR = path.resolve('data', 'showcase');
 // text prompt, so one placeholder shows any template's real shape.
 
 const SAMPLE_PROMPT = '<prompt>';
+
+// The same for a charter: the showcase has no thread to read one from, so
+// the instructions close with the word that none is written; the block of a
+// written one is shown apart, around a placeholder.
+const SAMPLE_CHARTER = { text: '<the text of the charter>', seq: 0n };
 
 // ---------------------------------------------------------------------------
 // Rendering
@@ -60,14 +68,18 @@ function renderSection(title: string, body: string): string {
   return `## ${title}\n\n${body}`;
 }
 
-async function renderAgent(declaration: AgentDeclaration, workspaceId: string): Promise<string> {
+// A session agent as a thread of the given mode sees itself. The page of the
+// agent's default mode carries its name alone; the page of the other mode
+// says which thread it is.
+async function renderAgent(declaration: SessionAgentDeclaration, workspaceId: string, mode: AgentMode): Promise<string> {
   const children = startable(declaration.name).map(agent => agent.name);
+  const other = mode !== declaration.defaultMode;
   const header = [
-    `# Agent: ${declaration.name}`,
+    `# Agent: ${declaration.name}${other ? ` (a ${mode === 'headless' ? 'headless' : 'user-facing'} thread)` : ''}`,
     '',
     `- sdk: ${declaration.sdk}`,
     ...(children.length ? [`- spawnable sub-agents: ${children.join(', ')}`] : []),
-    ...(declaration.defaultMode === 'headless' ? ['- headless: no user-facing thread, talks only to its operator'] : []),
+    ...(mode === 'headless' ? ['- headless: no user-facing thread, talks only to its operator'] : []),
     ...(declaration.session.model ? [`- model: ${declaration.session.model}`] : []),
     ...(declaration.session.effort ? [`- effort: ${declaration.session.effort}`] : []),
     ...(declaration.session.preset ? [`- preset: ${declaration.session.preset}`] : []),
@@ -82,7 +94,7 @@ async function renderAgent(declaration: AgentDeclaration, workspaceId: string): 
 
   const makePort = declaration.sdk === 'codex' ? createCodexPort : createClaudePort;
   const port = await makePort(declaration, workspaceId, 'showcase');
-  sections.push(renderSection('System prompt', declaration.session.instructions + '\n\n' + port.instructions));
+  sections.push(renderSection('System prompt', sessionInstructions(declaration.session, mode === 'headless') + '\n\n' + port.instructions));
 
   if (declaration.session.environment) {
     sections.push(
@@ -139,16 +151,19 @@ function renderRemoteAgent(declaration: RemoteAgentDeclaration): string {
   return `${sections.join('\n\n')}\n`;
 }
 
-async function renderCoordinator(workspaceId: string): Promise<string> {
-  const main = await getMainThread(workspaceId);
-  if (!main) throw new Error('The workspace has no main thread');
-  const { head, sampleOpenings } = await coordinatorPort(workspaceId, main.id);
+// What a turn of an agent that runs on turns starts from, after its title:
+// the head of the request and a sample of the status tail, then the
+// functions and the first opening of every granted vertex.
+async function renderTurnSections(port: Awaited<ReturnType<typeof createTurnPort>>, statusSample: string, charter = false): Promise<string[]> {
+  const { head, sampleOpenings } = port;
   const sections = [
-    '# Coordinator (the secretary)',
     renderSection('Instructions (prompt-cache head)', head.instructions),
+    ...(charter
+      ? [renderSection('The end of the instructions once a charter is written (rendered with a placeholder charter)', charterBlock(SAMPLE_CHARTER))]
+      : []),
     renderSection(
       'Status tail (format sample, rendered fresh every turn)',
-      `\`\`\`\n${buildStatusText([], [], workspaceId)}\n\`\`\``,
+      `\`\`\`\n${statusSample}\n\`\`\``,
     ),
   ];
 
@@ -172,6 +187,48 @@ async function renderCoordinator(workspaceId: string): Promise<string> {
     samples.push(parts.join('\n\n'));
   }
   sections.push(renderSection('First opening of each granted vertex', samples.join('\n\n')));
+
+  return sections;
+}
+
+async function renderCoordinator(workspaceId: string): Promise<string> {
+  const main = await getMainThread(workspaceId);
+  if (!main) throw new Error('The workspace has no main thread');
+  const sections = [
+    '# Coordinator (the secretary)',
+    ...(await renderTurnSections(await coordinatorPort(workspaceId, main.id), buildStatusText([], [], workspaceId))),
+  ];
+
+  return `${sections.join('\n\n')}\n`;
+}
+
+// An agent run on turns by Balabash's own harness: the same sections as the
+// secretary's, under the agent's own header. The status sample is the
+// agent's own builder over a thread that does not exist.
+async function renderTurnAgent(declaration: TurnAgentDeclaration, workspaceId: string): Promise<string> {
+  const children = startable(declaration.name).map(agent => agent.name);
+  const { turns } = declaration;
+  const header = [
+    `# Agent: ${declaration.name}`,
+    '',
+    `- sdk: ${declaration.sdk} (runs on turns: src/harness/turn-run.ts)`,
+    ...(children.length ? [`- spawnable sub-agents: ${children.join(', ')}`] : []),
+    ...(declaration.maxOpenChildren === undefined ? [] : [`- open child threads: at most ${declaration.maxOpenChildren} at once`]),
+    `- model: ${turns.model}`,
+    `- effort: ${turns.effort}`,
+    ...(turns.charter ? ['- charter: the thread holds one, written with set_charter'] : []),
+    `- transcript: ${turns.transcript.charLimit} chars rebuilt, ${turns.transcript.maxTotalChars} chars accumulated, ${turns.transcript.historyLimit} events`,
+    `- turn limits: ${turns.limits.maxIterations} requests, ${turns.limits.maxOutputTokens} response tokens`,
+  ].join('\n');
+  const sections = [
+    header,
+    renderSection('Spawn surface (what the spawner reads: agent.description; the input is one text prompt)', declaration.description),
+    ...(await renderTurnSections(
+      await createTurnPort({ passport: declaration, turns }, workspaceId, 'showcase'),
+      await turns.status({ workspaceId, threadId: 'showcase' }),
+      turns.charter,
+    )),
+  ];
 
   return `${sections.join('\n\n')}\n`;
 }
@@ -223,8 +280,24 @@ written.push(coordinatorPath);
 for (const declaration of getAgents()) {
   const filePath = path.join(OUT_DIR, `${declaration.name}.md`);
 
-  await writeFile(filePath, isRemoteAgent(declaration) ? renderRemoteAgent(declaration) : await renderAgent(declaration, workspaceId), 'utf8');
+  const rendered = isRemoteAgent(declaration)
+    ? renderRemoteAgent(declaration)
+    : isTurnAgent(declaration)
+      ? await renderTurnAgent(declaration, workspaceId)
+      : await renderAgent(declaration, workspaceId, declaration.defaultMode);
+
+  await writeFile(filePath, rendered, 'utf8');
   written.push(filePath);
+
+  // The prompt of the agent's other mode, on a page of its own.
+  if (!isRemoteAgent(declaration) && !isTurnAgent(declaration)) {
+    for (const mode of declaration.modes.filter(mode => mode !== declaration.defaultMode)) {
+      const modePath = path.join(OUT_DIR, `${declaration.name}.${mode}.md`);
+
+      await writeFile(modePath, await renderAgent(declaration, workspaceId, mode), 'utf8');
+      written.push(modePath);
+    }
+  }
 }
 
 console.log(`[render-context] workspace ${workspaceId}; written:\n${written.map(file => `  ${file}`).join('\n')}`);

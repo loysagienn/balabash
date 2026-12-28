@@ -15,11 +15,12 @@ import type {
 import { deliverThreadMessage } from '../tree/thread-verbs.ts';
 import { appendEvent } from '../core/append.ts';
 import { THREAD_COMPLETED, THREAD_FAILED } from '../core/envelope.ts';
+import { completionPayload } from '../core/thread-end.ts';
 import { measureCompletedSession } from '../harness/claude-sdk/completed-session.ts';
 import { createClaudeSession } from '../harness/claude-sdk/sdk-session.ts';
 import { createCodexSession } from '../harness/codex-sdk/sdk-session.ts';
 import type { RoutedRun } from '../runtime/router.ts';
-import { getAgent, isRemoteAgent } from './agent-catalog.ts';
+import { getAgent, isRemoteAgent, isTurnAgent } from './agent-catalog.ts';
 import { createSessionRun, isUnattended, withSpawnFiles } from './session-run.ts';
 
 const AGENT_STATE_ROOT = path.resolve('data', 'agent-state');
@@ -73,6 +74,16 @@ export async function spawnAgentRun(thread: Thread, startedEvent: Event, resume?
     return null;
   }
 
+  // An agent that runs on turns has no session to build (its run is
+  // turn-agent-runtime.ts'; the router's spawn hook branches on
+  // thread.turns); reaching here means the thread was started without the
+  // flag.
+  if (isTurnAgent(declaration)) {
+    await failThread(`Agent "${thread.agent}" runs on turns — its thread must be started as such`);
+
+    return null;
+  }
+
   const { workspaceId } = thread;
   const threadId = thread.id;
   const agentName = declaration.name;
@@ -110,11 +121,7 @@ export async function spawnAgentRun(thread: Thread, startedEvent: Event, resume?
         workspaceId,
         threadId,
         payload: {
-          summary: summary as unknown as JsonObject,
-          ...(meta?.title ? { title: meta.title } : {}),
-          ...(meta?.description ? { description: meta.description } : {}),
-          ...(meta?.friction !== undefined ? { friction: meta.friction } : {}),
-          ...(meta?.project ? { projectId: meta.project.id, projectSlug: meta.project.slug } : {}),
+          ...completionPayload(summary, meta),
           ...(session ? { session } : {}),
         },
       });

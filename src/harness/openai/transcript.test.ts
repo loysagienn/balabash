@@ -86,3 +86,25 @@ test("a Claude child's completion tells what its session came to, in one line", 
   assert.equal(line({ context: null, autoCompactions: 1 }), 'auto-compactions: 1');
   assert.equal(line({ context: { used: 308_038, max: 700_000 } }), undefined);
 });
+
+test('the text of a charter stays out of the transcript: its write and the call that made it show the length', () => {
+  const charter = 'Goal: ship the thing. '.repeat(40);
+  const { text } = buildTranscript([
+    { seq: 1, type: 'tool.call.started', actor: 'agent', agentName: 'orchestrator', threadId: 't', targetThreadId: null, payload: { callId: 'c1', functionName: 'set_charter', input: { text: charter } }, createdAt: at },
+    { seq: 2, type: 'thread.charter', actor: 'agent', agentName: 'orchestrator', threadId: 't', targetThreadId: null, payload: { text: charter }, createdAt: at },
+    { seq: 3, type: 'tool.call.completed', actor: 'agent', agentName: 'orchestrator', threadId: 't', targetThreadId: null, payload: { callId: 'c1', functionName: 'set_charter', value: null }, createdAt: at },
+    // Another call keeps its input, and so does a set_charter whose input is not the one the capability takes.
+    { seq: 4, type: 'tool.call.started', actor: 'agent', agentName: 'orchestrator', threadId: 't', targetThreadId: null, payload: { callId: 'c2', functionName: 'send_message', input: { text: 'Written.' } }, createdAt: at },
+    { seq: 5, type: 'tool.call.started', actor: 'agent', agentName: 'orchestrator', threadId: 't', targetThreadId: null, payload: { callId: 'c3', functionName: 'set_charter', input: { body: 'x' } }, createdAt: at },
+  ], { self: 'orchestrator' });
+  const lines = text.split('\n').map(line => JSON.parse(line) as Record<string, unknown>).filter(line => line.type !== 'system.time');
+
+  assert.ok(!text.includes('ship the thing'));
+  assert.deepEqual(lines, [
+    { seq: 1, type: 'tool.call.started', functionName: 'set_charter', input: { chars: charter.length } },
+    { seq: 2, type: 'thread.charter', chars: charter.length, note: 'the charter was written here; the one in force stands in your instructions' },
+    { seq: 3, type: 'tool.call.completed', functionName: 'set_charter', value: null },
+    { seq: 4, type: 'tool.call.started', functionName: 'send_message', input: { text: 'Written.' } },
+    { seq: 5, type: 'tool.call.started', functionName: 'set_charter', input: { body: 'x' } },
+  ]);
+});

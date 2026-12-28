@@ -15,7 +15,9 @@
 // - thread.progress     → wake the addressed parent
 // - thread.interrupt    → the addressee's soft stop (risen lazily like any
 //                         delivered event — a remote thread's facade)
-// - thread.finish/pause/decide → wake the addressed remote thread's facade
+// - thread.finish/pause/decide → wake the addressed thread's run (a remote
+//                         thread's facade, an agent's run)
+// - system.restarted    → wake the addressed thread run on turns (lazy rise)
 //
 // Runs come from hooks injected by the composition root: the runtime routes,
 // it does not know which agent implements a thread (layering §3: runtime
@@ -36,6 +38,7 @@ import {
   SCHEDULE_FIRED,
   SECRETS_PROVISIONED,
   SYSTEM_RESTART_COMPLETED,
+  SYSTEM_RESTARTED,
   TERMINAL_TYPES,
   THREAD_CANCEL,
   THREAD_CANCELLED,
@@ -55,8 +58,8 @@ export type RoutedRun = RegisteredRun;
 
 type RouterHooks = {
   // Lazy rise (§5.5) on a delivered event — coordinator runs of main
-  // threads and the facades of remote threads; null = this thread has no
-  // lazily risable run.
+  // threads, the runs of the threads run on turns and the facades of remote
+  // threads; null = this thread has no lazily risable run.
   createRun(thread: Thread): RoutedRun | null;
   // Explicit spawn on thread.started of a child thread. Returning null means
   // the spawn failed; the hook is responsible for journaling the failure.
@@ -88,6 +91,9 @@ const ROUTED_TYPES = [
   // The fresh process reports a finished restart to the requester thread
   // (redirected to main when the requester is gone) — wake the addressee.
   SYSTEM_RESTART_COMPLETED,
+  // The fresh process tells every active thread run on turns that the app
+  // restarted — the event is what rises its run again and starts a turn.
+  SYSTEM_RESTARTED,
   // A scheduled task fired into the main thread — wake the coordinator so it
   // acts on the note (or on what a program returned) right away, unless the
   // task says its event can wait (`wake: false`).

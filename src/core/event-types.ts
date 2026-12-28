@@ -63,6 +63,8 @@ export type EventPayloads = {
     remote?: boolean;
     options?: JsonObject;
     adopt?: boolean;
+    // The thread of an agent that runs on turns (TurnAgentDeclaration).
+    turns?: boolean;
     // The attachments of the spawn prompt, as thread.message carries them:
     // fileIds — the references the model reads; files — their facts for
     // the reader. A local agent fetches them from storage by fileId; a
@@ -104,6 +106,8 @@ export type EventPayloads = {
   'thread.finish': { reason?: string; identity?: UserIdentity; source?: string };
   'thread.pause': { identity?: UserIdentity; source?: string };
   'thread.decide': { askId: string; decision: string; identity?: UserIdentity; source?: string };
+  // The charter of the thread, whole: every write replaces the one before.
+  'thread.charter': { text: string };
 
   // Dialogue.
   'user.message': {
@@ -180,6 +184,13 @@ export type EventPayloads = {
     rolledBack?: boolean;
     rollbackReason?: string;
     migrationsFailed?: string[];
+  };
+  // The app restarted, told to an active thread run on turns by the fresh
+  // process — after a requested restart and after a crash alike.
+  'system.restarted': {
+    rolledBack?: boolean;
+    rollbackReason?: string;
+    migrationsFailed?: string;
   };
 
   // The SDK-session journal (src/harness/claude-sdk/session-journal.ts,

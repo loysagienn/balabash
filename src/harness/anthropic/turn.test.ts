@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type Anthropic from '@anthropic-ai/sdk';
-import { MAX_TURN_ITERATIONS } from '../turn-contract.ts';
-import type { CatalogResult, FunctionCall, FunctionDefinition, RequestHead, TurnPrompt } from '../turn-contract.ts';
+import type { CatalogResult, FunctionCall, FunctionDefinition, RequestHead, TurnLimits, TurnPrompt } from '../turn-contract.ts';
 import { startStand } from '../../test-support/stand.ts';
 import { prewarmPrompt, runTurn } from './turn.ts';
 import type { AnthropicTurnClient } from './turn.ts';
@@ -60,9 +59,12 @@ function makeClient(script: Scripted[]) {
 const metrics = { measure: <T>(fn: () => Promise<T>) => fn() } as unknown as Parameters<typeof runTurn>[0]['metrics'];
 const schema = { type: 'object', properties: {} };
 const leaf: FunctionDefinition = { type: 'function', name: 'projects_list', description: 'List projects', strict: false, parameters: schema };
-const head: RequestHead & { prompt: TurnPrompt } = {
+const limits: TurnLimits = { maxIterations: 16, maxOutputTokens: 16_000 };
+const head: RequestHead & { limits: TurnLimits; prompt: TurnPrompt } = {
   model: 'm',
   instructions: 'i',
+  effort: 'medium',
+  limits,
   tools: [{ type: 'function', name: 'describe', description: 'Open an entry', strict: false, parameters: schema }],
   deferredTools: [leaf],
   prompt: { chunks: ['older', 'newest'], statusText: 'status', cacheKey: 'k' },
@@ -91,7 +93,7 @@ describe('anthropic runTurn', () => {
     const { dispatch } = dispatcher({});
     const { deliverText } = collector();
 
-    await runTurn({ ...head, metrics, dispatch, deliverText, deps: { client, effort: 'medium' } });
+    await runTurn({ ...head, metrics, dispatch, deliverText, deps: { client } });
 
     const request = requests[0]!;
 
@@ -114,8 +116,8 @@ describe('anthropic runTurn', () => {
     const { dispatch } = dispatcher({});
     const { deliverText } = collector();
 
-    await runTurn({ ...head, metrics, dispatch, deliverText, deps: { client, effort: 'medium' } });
-    await prewarmPrompt({ ...head, prompt: { chunks: head.prompt.chunks, cacheKey: head.prompt.cacheKey }, metrics, deps: { client, effort: 'medium' } });
+    await runTurn({ ...head, metrics, dispatch, deliverText, deps: { client } });
+    await prewarmPrompt({ ...head, prompt: { chunks: head.prompt.chunks, cacheKey: head.prompt.cacheKey }, metrics, deps: { client } });
 
     const [turn, ping] = requests as [Anthropic.MessageCreateParamsNonStreaming, Anthropic.MessageCreateParamsNonStreaming];
 
@@ -184,13 +186,13 @@ describe('anthropic runTurn', () => {
   });
 
   it('fails loudly when the model never stops calling tools', async () => {
-    const script = Array.from({ length: MAX_TURN_ITERATIONS + 1 }, () => ({ calls: [{ name: 'send_to_thread' }] }));
+    const script = Array.from({ length: limits.maxIterations + 1 }, () => ({ calls: [{ name: 'send_to_thread' }] }));
     const { client, requests } = makeClient(script);
     const { dispatch } = dispatcher({ send_to_thread: { kind: 'catalog', text: 'null' } });
     const { deliverText } = collector();
 
     await assert.rejects(runTurn({ ...head, metrics, dispatch, deliverText, deps: { client } }), /did not end within 16 iterations/);
-    assert.equal(requests.length, MAX_TURN_ITERATIONS);
+    assert.equal(requests.length, limits.maxIterations);
   });
 
   it('a refusal or a cut response is the turn failure', async () => {
@@ -205,6 +207,54 @@ describe('anthropic runTurn', () => {
 
     await assert.rejects(runTurn({ ...head, metrics, dispatch, deliverText, deps: { client: refusing } }), /stopped: refusal \(cyber: no\)/);
     assert.equal(delivered.length, 0);
+  });
+
+  it('hands the model what arrived in the thread after the results of its calls, and says so once that request is answered', async () => {
+    const { client, requests } = makeClient([{ calls: [{ name: leaf.name, id: 'a' }] }, { calls: [{ name: leaf.name, id: 'b' }] }, {}]);
+    const { dispatch } = dispatcher({ [leaf.name]: { kind: 'catalog', text: '[]' } });
+    const { deliverText } = collector();
+    const marks: string[] = [];
+    const queue = [{ text: 'arrived: one', delivered: () => void marks.push(`delivered after request ${requests.length}`) }];
+    const arrivals = async () => {
+      marks.push(`asked after request ${requests.length}`);
+
+      return queue.shift() ?? null;
+    };
+
+    await runTurn({ ...head, metrics, dispatch, deliverText, arrivals, deps: { client } });
+
+    // Asked after the calls of each response, not after the response that ends the turn.
+    assert.deepEqual(marks, ['asked after request 1', 'delivered after request 2', 'asked after request 2']);
+    assert.deepEqual(requests[1]!.messages.at(-1), {
+      role: 'user',
+      content: [{ type: 'tool_result', tool_use_id: 'a', content: '[]' }, { type: 'text', text: 'arrived: one' }],
+    });
+    assert.deepEqual(requests[2]!.messages.at(-1), { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'b', content: '[]' }] });
+  });
+
+  it('what arrived is not delivered by a request whose answer the turn cannot go on with', async () => {
+    const { client } = makeClient([{ calls: [{ name: leaf.name, id: 'a' }] }, {}]);
+    let answered = 0;
+    const refusing: AnthropicTurnClient = {
+      messages: {
+        create: async params => {
+          const message = await client.messages.create(params);
+
+          answered += 1;
+
+          return answered === 2 ? ({ ...message, stop_reason: 'refusal', stop_details: { type: 'refusal', category: 'cyber', explanation: 'no' } } as Anthropic.Message) : message;
+        },
+      },
+    };
+    const { dispatch } = dispatcher({ [leaf.name]: { kind: 'catalog', text: '[]' } });
+    const { deliverText } = collector();
+    let delivered = false;
+
+    await assert.rejects(
+      runTurn({ ...head, metrics, dispatch, deliverText, arrivals: async () => ({ text: 'arrived', delivered: () => void (delivered = true) }), deps: { client: refusing } }),
+      /stopped: refusal/,
+    );
+    assert.equal(delivered, false);
   });
 });
 
@@ -230,7 +280,8 @@ it('replays a journaled opening through the secretary turn, its scheduled keepal
   process.env.LLM_BACKEND = 'anthropic';
   process.env.MAIN_ANTHROPIC_MODEL = 'stand-model';
 
-  const { createCoordinatorRun, hasActiveCoordinatorTurns } = await import('../../coordinator/index.ts');
+  const { createCoordinatorRun } = await import('../../coordinator/index.ts');
+  const { hasActiveTurns } = await import('../turn-run.ts');
   const { appendEvent } = await import('../../core/append.ts');
   const { getTranscript } = await import('../../core/events.ts');
   const { prisma } = await import('../../db/client.ts');
@@ -258,7 +309,7 @@ it('replays a journaled opening through the secretary turn, its scheduled keepal
     const result = await appendEvent({ workspaceId, threadId, type: 'user.message', actor: 'user', payload: { text } });
     assert.ok(result.written);
     run.accept(result.event);
-    await t.waitFor(() => assert.equal(hasActiveCoordinatorTurns(), false), { timeout: 10_000 });
+    await t.waitFor(() => assert.equal(hasActiveTurns(), false), { timeout: 10_000 });
   }
   await wake('List projects');
   const first = requests[0]!;
@@ -317,7 +368,7 @@ it('replays a journaled opening through the secretary turn, its scheduled keepal
   const reduced = { ...prefix, deferredTools: port.head.deferredTools.filter(fn => fn.name !== 'projects_list') };
   assert.equal(buildKeepalivePrompt(reduced), null);
   const snapshot = await getTranscript(threadId, { last: 400 });
-  const rebuilt = buildTurnPrompt({ ...reduced, events: snapshot, lastSeq: snapshot.at(-1)!.seq, snapshotFull: false, statusText: 'status' });
+  const rebuilt = buildTurnPrompt({ ...reduced, events: snapshot, lastSeq: snapshot.at(-1)!.seq, snapshotFull: false, statusText: 'status', transcript: { self: 'coordinator', finishRequest: () => '', charLimit: 50_000, maxTotalChars: 200_000 } });
   assert.ok(rebuilt);
   assert.deepEqual(rebuilt.openings ?? [], []);
 });

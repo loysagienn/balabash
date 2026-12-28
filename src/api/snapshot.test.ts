@@ -194,7 +194,7 @@ describe('the agent catalog of the snapshot', () => {
     for (const agent of catalog) {
       const decl = declared.get(agent.name)!;
 
-      if (isRemoteAgent(decl)) {
+      if (isRemoteAgent(decl) || decl.sdk === 'llm') {
         continue;
       }
 

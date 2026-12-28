@@ -11,7 +11,7 @@
 // - files.ts — a stored file as a FileRef and the file capabilities of the
 //   root: `export_file`, `import_file`, `get_file_url`, `view_file`;
 // - thread-verbs.ts — the verbs of a thread: `send_message`, `end_thread`,
-//   `spawn_agent`, `send_to_thread`, `finish_thread`, `cancel_thread`,
+//   `set_charter`, `spawn_agent`, `send_to_thread`, `finish_thread`, `cancel_thread`,
 //   `fetch_thread_file`;
 // - workspace.ts — the node `workspace` with `query` and `run_command`;
 //   workspace-files.ts and workspace-apps.ts — its nodes `files` (with the
@@ -148,6 +148,7 @@ export const root: RootDefinition = {
     fileCapabilities.viewFile,
     threadVerbs.sendMessage,
     threadVerbs.endThread,
+    threadVerbs.setCharter,
     threadVerbs.spawnAgent,
     threadVerbs.sendToThread,
     threadVerbs.finishThread,
