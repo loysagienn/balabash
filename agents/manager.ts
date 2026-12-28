@@ -30,7 +30,8 @@ export const agent = {
   defaultMode: 'user',
   workspaceDisk: true,
   access: { profile: 'general' },
-  agents: [...MANAGER_AGENTS, 'image_generator'],
+  agents: [...MANAGER_AGENTS, 'codex', 'engineer', 'image_generator'],
+  maxOpenChildren: 5,
   notification: 'normal',
 
   session: {
